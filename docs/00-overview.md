@@ -42,6 +42,8 @@ webview_pack.spec                 # build do Money2026.exe
 - `#/carcap` — contas a pagar/receber (CAR/CAP).
 - `#/favorecidos` — clientes/fornecedores.
 - `#/centros` — centros de custo.
+- `#/proposito` — Propósito 90 dias: propósito + porquê, check-ins de leitura
+  manhã/noite, sequência, calendário de 90 dias e card no painel.
 
 ## Dados em runtime
 
@@ -59,6 +61,9 @@ ambientes críticos:
 - atalhos de teclado para navegação e edição rápida de registros
 - confirmação antes de exclusões e indicações visuais de estado de gravação
 - melhoria de acessibilidade com foco visível em botões, inputs e seleções
+- textos de cadastro normalizados para MAIÚSCULAS na exibição e na gravação
+- corretor ortográfico pt-BR offline (Hunspell/WASM) com dicionário pessoal local
+- acompanhamento do Propósito 90 dias com leitura diária manhã/noite e sequência
 - validação de build via smoke test do executável gerado por PyInstaller
 
 Essas melhorias têm como objetivo reduzir erro humano, aumentar velocidade de uso
@@ -69,3 +74,8 @@ em tarefas repetitivas e manter a solução estável em operação local.
 - O saldo de abertura é lançado manualmente no Extrato como transação.
 - A tela de Extrato oferece ações de conciliação em massa para os lançamentos
   filtrados/visíveis.
+- Campos de texto amigáveis exibem e gravam MAIÚSCULAS; o corretor ortográfico
+  sublinha palavras fora do dicionário pt-BR (ignora siglas curtas) e permite
+  acrescentar termos ao dicionário pessoal no próprio popover.
+- O Propósito 90 dias é escopado por perfil; reiniciar o ciclo mantém o texto e
+  o porquê, mas apaga os check-ins para começar uma nova contagem.

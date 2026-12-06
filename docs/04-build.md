@@ -16,6 +16,8 @@ Ruff: line-length 100, regras `E,F,I,UP,B`.
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe -m ruff check src tests
 node --check "src\money99\web\static\js\app.js"
+node --check "src\money99\web\static\js\spellcheck.js"
+node --check "src\money99\web\static\js\spellcheck-worker.js"
 ```
 
 Testes web usam `monkeypatch.chdir(tmp_path)` + `create_app()` + `test_client()`
@@ -31,8 +33,11 @@ npm run build:css
 ```
 
 - Entry: `src/money99/__main_webview__.py`; `pathex: src`; `datas` embutem
-  `web/templates` + `web/static`.
-- Saída: `dist/Money2026.exe` (janela, sem console).
+  `web/templates` + `web/static` (inclui o corretor: `js/spellcheck*.js`,
+  `dict/pt_BR.aff|dic` e `vendor/hunspell/`).
+- Saída: `dist/Money2026.exe` (janela, sem console). O corretor acrescenta cerca
+  de 6 MB ao executável; se o build ficar sem os arquivos de `dict/`/`vendor/`,
+  confira `datas` no `webview_pack.spec`.
 
 ## Smoke test (obrigatório pós-build)
 

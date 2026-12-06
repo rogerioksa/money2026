@@ -43,16 +43,9 @@
         const status = await api("/api/auth/status");
         if (status.authenticated) { window.location.href = "/"; return; }
         form.hidden = false;
-        form.username.addEventListener("input", () => {
-          const start = form.username.selectionStart;
-          const end = form.username.selectionEnd;
-          const upper = form.username.value.toUpperCase();
-          if (upper !== form.username.value) {
-            form.username.value = upper;
-            if (typeof start === "number" && typeof end === "number") {
-              try { form.username.setSelectionRange(start, end); } catch (e) {}
-            }
-          }
+        form.username.style.textTransform = "uppercase";
+        form.username.addEventListener("blur", () => {
+          form.username.value = form.username.value.toUpperCase();
         });
         if (status.has_user) {
           hint.textContent = "Entre com seu usuário e senha.";

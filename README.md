@@ -30,6 +30,11 @@ O projeto foi refinado para uso desktop com foco em produtividade e segurança:
 - ajustes de contraste e visibilidade para navegação acessível
 - conciliação em massa no Extrato (conciliar/desfazer itens visíveis)
 - páginas de impressão com margens reduzidas para relatório e MEI
+- textos de cadastro exibidos e gravados em MAIÚSCULAS (normalização na borda)
+- corretor ortográfico pt-BR offline (Hunspell/WASM) nos campos de texto, com
+  sugestões e dicionário pessoal salvo localmente
+- Propósito 90 dias: propósito + porquê, leitura em voz alta manhã/noite,
+  sequência, calendário de 90 dias e card no painel (dados por perfil)
 - empacotamento com PyInstaller validado por smoke test do executável gerado
 
 ## Licença
@@ -38,6 +43,10 @@ Distribuído sob a licença **GPL-3.0-or-later** (ver `LICENSE`).
 Software livre: pode ser usado, modificado e redistribuído, inclusive
 comercialmente, desde que o código-fonte correspondente seja disponibilizado
 sob a mesma licença.
+
+Componentes de terceiros embarcados: Hunspell/hunspell-asm (GPL/LGPL/MPL e MIT;
+textos em `src/money99/web/static/vendor/hunspell/`) e dicionário pt-BR VERO
+(LGPLv3/MPL; ver `src/money99/web/static/dict/README_pt_BR.txt`).
 
 ## Instalação (Windows)
 

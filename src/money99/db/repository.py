@@ -7,9 +7,9 @@ consultas de contas/categorias/transações/orçamentos fiquem restritas ao perf
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.orm import Session
 
 from money99.db.models import (
@@ -20,6 +20,8 @@ from money99.db.models import (
     CostCenterRow,
     FavorecidoRow,
     ProfileRow,
+    PurposeCheckinRow,
+    PurposeCycleRow,
     SplitRow,
     TitleRow,
     TransactionRow,
@@ -29,6 +31,7 @@ from money99.domain.account import Account, AccountType
 from money99.domain.cost_center import CostCenter
 from money99.domain.favorecido import Favorecido
 from money99.domain.profile import Profile, ProfileKind
+from money99.domain.purpose import PurposeCheckin, PurposeCycle
 from money99.domain.title import Title
 from money99.domain.transaction import Split, Transaction
 
@@ -41,6 +44,7 @@ _SCOPED_TABLES = (
     FavorecidoRow,
     TitleRow,
     AnnualBudgetRow,
+    PurposeCycleRow,
 )
 
 
@@ -769,6 +773,95 @@ class Repository:
     def _to_cost_center(self, row: CostCenterRow) -> CostCenter:
         return CostCenter(id=row.id, name=row.name or "", active=bool(row.active))
 
+    # --- propósito 90 dias ---
+    def get_purpose_cycle(self) -> PurposeCycle | None:
+        stmt = select(PurposeCycleRow).order_by(PurposeCycleRow.id.desc()).limit(1)
+        stmt = self._scope(stmt, PurposeCycleRow)
+        row = self.session.scalar(stmt)
+        return self._to_purpose_cycle(row) if row is not None else None
+
+    def save_purpose_cycle(
+        self, text: str, reason: str = "", *, start_date: str | None = None
+    ) -> PurposeCycle:
+        now = datetime.now().isoformat(timespec="seconds")
+        current = self.get_purpose_cycle()
+        if current is None:
+            row = PurposeCycleRow(
+                profile_id=self.profile_id,
+                text=_norm_text(text),
+                reason=_norm_text(reason),
+                start_date=start_date or date.today().isoformat(),
+                created_at=now,
+            )
+            self.session.add(row)
+            self.session.flush()
+            return self._to_purpose_cycle(row)
+        row = self.session.get(PurposeCycleRow, current.id)
+        if row is None:
+            raise LookupError(f"propósito {current.id} não encontrado")
+        row.text = _norm_text(text)
+        row.reason = _norm_text(reason)
+        if start_date is not None:
+            row.start_date = start_date
+        return self._to_purpose_cycle(row)
+
+    def restart_purpose_cycle(self, *, start_date: str | None = None) -> PurposeCycle:
+        current = self.get_purpose_cycle()
+        if current is None:
+            raise LookupError("nenhum propósito definido")
+        row = self.session.get(PurposeCycleRow, current.id)
+        if row is None:
+            raise LookupError(f"propósito {current.id} não encontrado")
+        row.start_date = start_date or date.today().isoformat()
+        self.session.execute(
+            delete(PurposeCheckinRow).where(PurposeCheckinRow.cycle_id == current.id)
+        )
+        return self._to_purpose_cycle(row)
+
+    def list_purpose_checkins(self, cycle_id: int | None = None) -> list[PurposeCheckin]:
+        if cycle_id is None:
+            cycle = self.get_purpose_cycle()
+            if cycle is None:
+                return []
+            cycle_id = cycle.id
+        stmt = (
+            select(PurposeCheckinRow)
+            .where(PurposeCheckinRow.cycle_id == cycle_id)
+            .order_by(PurposeCheckinRow.check_date, PurposeCheckinRow.slot)
+        )
+        return [self._to_purpose_checkin(row) for row in self.session.scalars(stmt)]
+
+    def add_purpose_checkin(
+        self, cycle_id: int, check_date: str, slot: str
+    ) -> PurposeCheckin:
+        stmt = select(PurposeCheckinRow).where(
+            PurposeCheckinRow.cycle_id == cycle_id,
+            PurposeCheckinRow.check_date == check_date,
+            PurposeCheckinRow.slot == slot,
+        )
+        existing = self.session.scalar(stmt)
+        if existing is not None:
+            return self._to_purpose_checkin(existing)
+        row = PurposeCheckinRow(
+            cycle_id=cycle_id,
+            check_date=check_date,
+            slot=slot,
+            created_at=datetime.now().isoformat(timespec="seconds"),
+        )
+        self.session.add(row)
+        self.session.flush()
+        return self._to_purpose_checkin(row)
+
+    def delete_purpose_checkin(self, cycle_id: int, check_date: str, slot: str) -> bool:
+        result = self.session.execute(
+            delete(PurposeCheckinRow).where(
+                PurposeCheckinRow.cycle_id == cycle_id,
+                PurposeCheckinRow.check_date == check_date,
+                PurposeCheckinRow.slot == slot,
+            )
+        )
+        return bool(result.rowcount)
+
     # --- usuários ---
 
     def count_users(self) -> int:
@@ -792,6 +885,24 @@ class Repository:
         return row
 
     # --- serialização ---
+
+    @staticmethod
+    def _to_purpose_cycle(row: PurposeCycleRow) -> PurposeCycle:
+        return PurposeCycle(
+            id=row.id,
+            text=row.text or "",
+            reason=row.reason or "",
+            start_date=row.start_date,
+        )
+
+    @staticmethod
+    def _to_purpose_checkin(row: PurposeCheckinRow) -> PurposeCheckin:
+        return PurposeCheckin(
+            id=row.id,
+            cycle_id=row.cycle_id,
+            check_date=row.check_date,
+            slot=row.slot or "morning",
+        )
 
     @staticmethod
     def _to_profile(row: ProfileRow) -> Profile:

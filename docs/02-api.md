@@ -39,6 +39,26 @@ Empresarial/MEI usa `annual_limit` (centavos; padrão `R$ 81.000,00`) para o
 controle do limite anual e `activities` (lista; ex.: `["comercio","servicos"]`)
 para gerar as seções do Caderno do MEI.
 
+## Propósito 90 dias — `/api/purpose`
+
+Ciclo de 90 dias por perfil. Começa em `start_date` e termina 89 dias depois
+(inclusive). Cada dia tem dois turnos de leitura: `morning` e `evening`.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/purpose` | `{cycle: null}` ou resumo do ciclo. |
+| PUT | `/api/purpose` | `{text, reason?, start_date?}` cria/atualiza o propósito. |
+| POST | `/api/purpose/checkin` | `{slot, date?}` marca a leitura (padrão: hoje). |
+| DELETE | `/api/purpose/checkin?date&slot` | Desfaz a leitura. |
+| POST | `/api/purpose/restart` | Reinicia o ciclo hoje e apaga os check-ins. |
+
+Resumo: `id, text, reason, start_date, end_date, today, day, days_left,
+completed, complete_days, total_checkins, streak, checkins, today_slots,
+cycle_days, slots`. `checkins` é um mapa `AAAA-MM-DD -> ["morning","evening"]`.
+`streak` conta dias consecutivos com os dois turnos (terminando hoje ou ontem).
+Check-in em data futura ou fora do ciclo retorna **400**; o texto e o porquê são
+normalizados para MAIÚSCULAS.
+
 ## CNPJ — `/api/cnpj`
 
 | Método | Rota | Descrição |

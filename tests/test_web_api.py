@@ -264,3 +264,99 @@ def test_persist_across_app_instances(tmp_path):
     accounts = c2.get("/api/accounts").get_json()
     assert len(accounts) == 1
     assert accounts[0]["name"] == "BANCO"
+
+
+def test_spellchecker_assets_are_bundled(client):
+    """O corretor offline depende dos JS, do dicionário VERO e do WASM."""
+    page = client.get("/").get_data(as_text=True)
+    assert "js/spellcheck.js" in page
+    # O módulo precisa estar carregado antes do app.js.
+    assert page.index("js/spellcheck.js") < page.index("js/app.js")
+
+    for asset in (
+        "js/spellcheck.js",
+        "js/spellcheck-worker.js",
+        "dict/pt_BR.aff",
+        "dict/pt_BR.dic",
+        "vendor/hunspell/hunspell.js",
+    ):
+        res = client.get(f"/static/{asset}")
+        assert res.status_code == 200, asset
+        assert len(res.data) > 1000, asset
+
+
+def test_purpose_cycle_flow(client):
+    assert client.get("/api/purpose").get_json() == {"cycle": None}
+
+    res = client.put("/api/purpose", json={
+        "text": "meu propósito",
+        "reason": "porque sim",
+    })
+    assert res.status_code == 200
+    cycle = res.get_json()["cycle"]
+    assert cycle["text"] == "MEU PROPÓSITO"
+    assert cycle["reason"] == "PORQUE SIM"
+    assert cycle["day"] == 1
+    assert cycle["cycle_days"] == 90
+    assert cycle["days_left"] == 89
+
+    res = client.post("/api/purpose/checkin", json={"slot": "morning"})
+    assert res.status_code == 200
+    cycle = res.get_json()["cycle"]
+    assert cycle["today_slots"] == ["morning"]
+    assert cycle["total_checkins"] == 1
+    assert cycle["streak"] == 0
+
+    res = client.post("/api/purpose/checkin", json={"slot": "evening"})
+    cycle = res.get_json()["cycle"]
+    assert cycle["complete_days"] == 1
+    assert cycle["streak"] == 1
+
+    res = client.delete("/api/purpose/checkin?slot=evening")
+    assert res.status_code == 200
+    cycle = res.get_json()["cycle"]
+    assert cycle["today_slots"] == ["morning"]
+    assert cycle["complete_days"] == 0
+
+    res = client.post("/api/purpose/restart")
+    assert res.status_code == 200
+    cycle = res.get_json()["cycle"]
+    assert cycle["total_checkins"] == 0
+    assert cycle["day"] == 1
+
+
+def test_purpose_requires_cycle_before_checkin(client):
+    assert client.post("/api/purpose/checkin", json={"slot": "morning"}).status_code == 400
+    assert client.post("/api/purpose/restart").status_code == 400
+
+
+def test_purpose_validates_checkin(client):
+    client.put("/api/purpose", json={"text": "meta"})
+    assert client.post(
+        "/api/purpose/checkin", json={"slot": "afternoon"}
+    ).status_code == 400
+    assert client.post(
+        "/api/purpose/checkin", json={"slot": "morning", "date": "2200-01-01"}
+    ).status_code == 400
+    assert client.post(
+        "/api/purpose/checkin", json={"slot": "morning", "date": "2020-01-01"}
+    ).status_code == 400
+
+
+def test_purpose_is_scoped_by_profile(client):
+    client.put("/api/purpose", json={"text": "pessoal"})
+
+    created = client.post(
+        "/api/profiles", json={"name": "Empresa", "kind": "personal"}
+    ).get_json()
+    client.put("/api/auth/profile", json={"profile_id": created["id"]})
+    assert client.get("/api/purpose").get_json() == {"cycle": None}
+
+    client.put("/api/purpose", json={"text": "empresa"})
+    assert client.get("/api/purpose").get_json()["cycle"]["text"] == "EMPRESA"
+
+    profiles = client.get("/api/profiles").get_json()
+    personal = next(p for p in profiles if p["name"] == "PESSOAL")
+    client.put("/api/auth/profile", json={"profile_id": personal["id"]})
+    assert client.get("/api/purpose").get_json()["cycle"]["text"] == "PESSOAL"
+

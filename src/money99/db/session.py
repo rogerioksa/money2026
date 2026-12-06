@@ -28,7 +28,7 @@ DEFAULT_CATEGORIES = [
 
 # Versão lógica do schema. Incrementar quando houver migração que exija backup
 # mesmo sem colunas novas (ex.: backfill de dados).
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 BACKUP_PREFIX = "money99-"
 
 _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
@@ -119,6 +119,19 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("year", "INTEGER"),
         ("category_id", "INTEGER"),
         ("annual_planned", "INTEGER"),
+    ],
+    "purpose_cycles": [
+        ("profile_id", "INTEGER"),
+        ("text", "TEXT"),
+        ("reason", "TEXT"),
+        ("start_date", "VARCHAR(10)"),
+        ("created_at", "VARCHAR(19)"),
+    ],
+    "purpose_checkins": [
+        ("cycle_id", "INTEGER"),
+        ("check_date", "VARCHAR(10)"),
+        ("slot", "VARCHAR(10)"),
+        ("created_at", "VARCHAR(19)"),
     ],
     "users": [
         ("username", "VARCHAR(120)"),
@@ -257,6 +270,7 @@ def _seed_profiles(engine: Engine) -> None:
         tables = (
             "accounts", "categories", "transactions", "budgets",
             "titles", "favorecidos", "cost_centers", "annual_budgets",
+            "purpose_cycles",
         )
         for table in tables:
             conn.execute(
@@ -293,6 +307,7 @@ _UPPERCASE_COLUMNS: dict[str, tuple[str, ...]] = {
     "titles": ("description", "favorecido", "notes"),
     "favorecidos": ("name", "document", "phone", "email", "notes"),
     "cost_centers": ("name",),
+    "purpose_cycles": ("text", "reason"),
     "users": ("username",),
 }
 

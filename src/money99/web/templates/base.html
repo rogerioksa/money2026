@@ -13,6 +13,7 @@
     <h1><img class="brand-logo" src="{{ url_for('static', filename='img/logo.svg') }}" alt="">Money 2026</h1>
     <nav id="main-nav" aria-label="Navegação principal">
       <a href="#/painel">Painel</a>
+      <a href="#/proposito">Propósito</a>
       <span class="nav-sep" aria-hidden="true"></span>
       <a href="#/contas">Contas</a>
       <a href="#/extrato">Extrato</a>
@@ -40,6 +41,7 @@
   <main id="app">
     <p class="placeholder">Carregando…</p>
   </main>
+  <script src="{{ url_for('static', filename='js/spellcheck.js') }}"></script>
   <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>

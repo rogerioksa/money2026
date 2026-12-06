@@ -23,13 +23,19 @@ do schema em `PRAGMA user_version`.
 - **budgets** — `id, profile_id, year, month, category_id, planned`.
 - **users** — `id, username (único), password_hash, salt`. Senha nunca em claro
   (PBKDF2-SHA256, `services/auth.py`).
+- **purpose_cycles** — `id, profile_id, text, reason, start_date (ISO),
+  created_at`. O ciclo mais recente do perfil é o ativo; `start_date + 89` é o
+  último dia.
+- **purpose_checkins** — `id, cycle_id, check_date (ISO), slot
+  (morning|evening), created_at`, com unicidade em
+  `(cycle_id, check_date, slot)`.
 
 ## Perfis (isolamento)
 
-Contas, categorias, transações e orçamentos carregam `profile_id`. O `Repository`
-é escopado por perfil (`Repository(session, profile_id)`), e o perfil ativo vem da
-sessão (`app.py`). Migração de banco antigo cria o perfil "Pessoal" e atribui as
-linhas órfãs a ele (`_seed_profiles`).
+Contas, categorias, transações, orçamentos e o propósito carregam `profile_id`.
+O `Repository` é escopado por perfil (`Repository(session, profile_id)`), e o
+perfil ativo vem da sessão (`app.py`). Migração de banco antigo cria o perfil
+"Pessoal" e atribui as linhas órfãs a ele (`_seed_profiles`).
 
 ## Sinal e saldo
 
@@ -68,7 +74,9 @@ dados; colunas numéricas/booleanas novas também recebem backfill de `NULL`
 (`credit_limit`, `activity`, `doc_issued`). Coberto por
 `tests/test_db.py::test_legacy_migration_adds_missing_column`,
 `::test_legacy_migration_adds_credit_limit`,
-`::test_migration_adds_mei_columns` e `::test_prepare_database_backs_up_legacy_and_sets_version`.
+`::test_migration_adds_mei_columns`,
+`::test_legacy_database_gets_purpose_tables` e
+`::test_prepare_database_backs_up_legacy_and_sets_version`.
 
 ## Seed
 

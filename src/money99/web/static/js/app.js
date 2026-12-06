@@ -386,6 +386,7 @@ function shouldUppercaseField(el) {
 
 function shouldSpellcheckField(el) {
   if (!el || !shouldUppercaseField(el)) return false;
+  if (el.dataset.spellcheck === "false") return false;
   const name = (el.getAttribute("name") || el.getAttribute("data-field") || el.id || "").toLowerCase();
   if (["cnpj", "document", "phone", "email", "amount", "annual_limit", "credit_limit", "confirm"].some((k) => name.includes(k))) return false;
   return true;
@@ -394,30 +395,34 @@ function shouldSpellcheckField(el) {
 function applyTextFieldEnhancements(root = document) {
   const fields = root.querySelectorAll('input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="tel"], textarea');
   fields.forEach((el) => {
-    if (shouldUppercaseField(el)) {
+    const uppercase = shouldUppercaseField(el);
+    if (uppercase) {
+      // Exibição já é maiúscula via CSS; normaliza o valor sem quebrar o corretor ao digitar.
       if (el.value) el.value = el.value.toUpperCase();
       if (!el._uppercaseWired) {
         el._uppercaseWired = true;
-        el.addEventListener("input", () => {
-          const start = el.selectionStart;
-          const end = el.selectionEnd;
-          const upper = el.value.toUpperCase();
-          if (upper !== el.value) {
-            el.value = upper;
-            if (typeof start === "number" && typeof end === "number") {
-              try { el.setSelectionRange(start, end); } catch (e) {}
-            }
-          }
+        el.addEventListener("blur", () => {
+          if (el.value) el.value = el.value.toUpperCase();
+        });
+        el.form?.addEventListener("submit", () => {
+          if (el.value) el.value = el.value.toUpperCase();
         });
       }
     }
-    if (shouldSpellcheckField(el)) {
-      el.setAttribute("spellcheck", "true");
+    if (uppercase && shouldSpellcheckField(el)) {
+      // O corretor nativo do WebView2 fica desligado; o sublinhado e as
+      // sugestoes vem do Hunspell/WASM embarcado (js/spellcheck.js).
+      el.setAttribute("spellcheck", "false");
       el.setAttribute("lang", "pt-BR");
+      el.setAttribute("autocorrect", "off");
+      window.MoneySpell?.enhance(el);
     } else if (el.matches('input, textarea')) {
       el.setAttribute("spellcheck", "false");
+      if (el.getAttribute("name") !== "password") el.setAttribute("autocorrect", "off");
+      window.MoneySpell?.detach(el);
     }
   });
+  window.MoneySpell?.prune();
 }
 
 function focusFirstInput(root = document) {
@@ -481,21 +486,6 @@ function applyScreenShortcut(ev) {
     }
   }
 }
-
-document.addEventListener("input", (ev) => {
-  const el = ev.target;
-  if (shouldUppercaseField(el)) {
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    const upper = el.value.toUpperCase();
-    if (upper !== el.value) {
-      el.value = upper;
-      if (typeof start === "number" && typeof end === "number") {
-        try { el.setSelectionRange(start, end); } catch (e) {}
-      }
-    }
-  }
-}, true);
 
 document.addEventListener("keydown", (ev) => {
   const active = ev.target instanceof HTMLElement ? ev.target : null;
@@ -1723,6 +1713,66 @@ function renderSuggestions(suggestions) {
   return `<ul class="suggestions">${items}</ul>`;
 }
 
+function purposeTodaySlots(cycle) {
+  return new Set((cycle && cycle.checkins && cycle.checkins[todayISO()]) || []);
+}
+
+function renderPurposeCard(cycle) {
+  if (!cycle) {
+    return `
+      <div class="card purpose-card">
+        <span class="card-label">Propósito 90 dias</span>
+        <span class="card-value purpose-empty">Defina seu propósito</span>
+        <span class="card-hint">Escreva, leia em voz alta e acompanhe 90 dias de constância.</span>
+        <a class="btn-link" href="#/proposito">Começar agora</a>
+      </div>`;
+  }
+  const slots = purposeTodaySlots(cycle);
+  const status = cycle.completed
+    ? "Ciclo concluído"
+    : `Dia ${cycle.day}/${cycle.cycle_days} · ${cycle.days_left} restante(s)`;
+  const buttons = cycle.completed ? "" : cycle.slots.map((slot) => `
+    <button type="button" class="btn-link purpose-toggle ${slots.has(slot) ? "done" : ""}"
+      data-purpose-slot="${slot}">
+      ${slots.has(slot) ? "✓" : "○"} ${slot === "morning" ? "Manhã" : "Noite"}
+    </button>`).join("");
+  return `
+    <div class="card purpose-card">
+      <span class="card-label">Propósito 90 dias · ${esc(status)}</span>
+      <span class="card-value purpose-text">${esc(cycle.text)}</span>
+      <span class="card-hint">Sequência: ${cycle.streak} dia(s) · ${cycle.complete_days}/${cycle.cycle_days} dias completos</span>
+      <div class="purpose-quick">${buttons}<a class="btn-link" href="#/proposito">Ver ciclo</a></div>
+    </div>`;
+}
+
+async function togglePurposeCheckin(slot, has) {
+  const today = todayISO();
+  if (has) {
+    await api(`/api/purpose/checkin?date=${today}&slot=${slot}`, { method: "DELETE" });
+  } else {
+    await api("/api/purpose/checkin", {
+      method: "POST",
+      body: JSON.stringify({ date: today, slot }),
+    });
+  }
+}
+
+function wirePurposeCard(cycle) {
+  if (!cycle) return;
+  const slots = purposeTodaySlots(cycle);
+  app.querySelectorAll("[data-purpose-slot]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const slot = btn.dataset.purposeSlot;
+      const wasDone = slots.has(slot);
+      try {
+        await togglePurposeCheckin(slot, wasDone);
+        toast(wasDone ? "Check-in desfeito" : "Check-in registrado!");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
 async function viewDashboard() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
   const now = new Date();
@@ -1734,18 +1784,20 @@ async function viewDashboard() {
   const end = `${year}-${pad(month)}-31`;
   const monthLabel = `${monthNames[month - 1]}/${year}`;
 
-  const [data, budgetAlerts, monthTxns, spending, forecast] = await Promise.all([
+  const [data, budgetAlerts, monthTxns, spending, forecast, purposeData] = await Promise.all([
     api(`/api/reports/dashboard?year=${year}&month=${month}`),
     api(`/api/budgets/alerts?year=${year}&month=${month}`).catch(() => ({ monthly: [], annual: [] })),
     api(`/api/transactions?start=${start}&end=${end}`).catch(() => []),
     api(`/api/reports/spending?start=${start}&end=${end}`).catch(() => []),
     api("/api/reports/forecast?months=3").catch(() => []),
+    api("/api/purpose").catch(() => ({ cycle: null })),
   ]);
 
   const flow = data.flow;
   const titles = data.titles;
   const future = data.future;
   const credit = data.credit;
+  const purposeCycle = purposeData.cycle;
 
   const accountRows = data.accounts.map((a) => `
     <tr>
@@ -1835,6 +1887,9 @@ async function viewDashboard() {
       ${dashCard("Lançamentos futuros", fmtMinor(future.net), future.net < 0 ? "neg" : future.net > 0 ? "pos" : "", futureHint)}
     </div>
 
+    <h3>Propósito 90 dias</h3>
+    <div class="cards">${renderPurposeCard(purposeCycle)}</div>
+
     <h3>Uso do limite de crédito</h3>
     ${credit.limit_total > 0
       ? `<div class="bar credit-bar"><div class="bar-fill ${creditPct >= 90 ? "over" : ""}" style="width:${Math.min(100, creditPct)}%"></div></div>
@@ -1912,6 +1967,8 @@ async function viewDashboard() {
     const f = ev.target;
     location.hash = `#/painel?ano=${f.year.value}&mes=${f.month.value}`;
   });
+
+  wirePurposeCard(purposeCycle);
 }
 
 // ---------- vista: relatórios ----------
@@ -2388,7 +2445,7 @@ async function viewImport() {
         <button type="button" class="btn-link" id="paste-clipboard-btn">Colar do clipboard</button>
         <button type="button" class="btn-link" id="clear-import-paste-btn">Limpar</button>
       </div>
-      <textarea id="import-paste" rows="12" placeholder="Cole a movimentação do banco aqui, por exemplo:\n22/10/2026 Pix enviado-R$ 49,42 R$ 800,62 Caixa Economica Feder"></textarea>
+      <textarea id="import-paste" rows="12" data-spellcheck="false" placeholder="Cole a movimentação do banco aqui, por exemplo:\n22/10/2026 Pix enviado-R$ 49,42 R$ 800,62 Caixa Economica Feder"></textarea>
     </div>
     <div id="preview"></div>`;
 
@@ -3092,10 +3149,163 @@ function startInlineProfileDelete(tr, profile, id) {
   });
 }
 
+// ---------- vista: propósito 90 dias ----------
+
+function purposeCalendar(cycle) {
+  const start = new Date(`${cycle.start_date}T00:00:00`);
+  const today = todayISO();
+  const cells = [];
+  for (let i = 0; i < cycle.cycle_days; i += 1) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const slots = (cycle.checkins && cycle.checkins[iso]) || [];
+    const classes = ["purpose-day"];
+    if (slots.length >= 2) classes.push("complete");
+    else if (slots.length) classes.push("partial");
+    if (iso === today) classes.push("today");
+    if (iso > today) classes.push("future");
+    const label = slots.length
+      ? slots.map((s) => (s === "morning" ? "manhã" : "noite")).join(" e ")
+      : "sem leitura";
+    cells.push(
+      `<span class="${classes.join(" ")}" title="${esc(`${fmtDate(iso)} — ${label}`)}">${i + 1}</span>`
+    );
+  }
+  return `<div class="purpose-calendar" role="list">${cells.join("")}</div>`;
+}
+
+function purposeEditForm(cycle) {
+  return `
+    <form id="purpose-edit-form" class="form-row purpose-form">
+      <label>Meu propósito
+        <textarea name="text" rows="3" maxlength="500" required>${esc(cycle.text)}</textarea>
+      </label>
+      <label>Por que isso importa para mim
+        <textarea name="reason" rows="3" maxlength="500">${esc(cycle.reason)}</textarea>
+      </label>
+      <div class="form-actions"><button type="submit">Salvar propósito</button></div>
+    </form>`;
+}
+
+async function viewPurpose() {
+  const data = await api("/api/purpose");
+  const cycle = data.cycle;
+
+  if (!cycle) {
+    app.innerHTML = `
+      <h2>Propósito 90 dias</h2>
+      <p class="section-caption">Escreva seu propósito definido e leia em voz alta duas vezes por dia — manhã e noite — por 90 dias. A constância faz o resto.</p>
+      <form id="purpose-form" class="form-row purpose-form">
+        <label>Meu propósito (o que eu quero alcançar)
+          <textarea name="text" rows="3" maxlength="500" required placeholder="Ex.: construir minha reserva de emergência e viver com tranquilidade."></textarea>
+        </label>
+        <label>Por que isso importa para mim
+          <textarea name="reason" rows="3" maxlength="500" placeholder="Ex.: quero segurança para minha família e liberdade para escolher."></textarea>
+        </label>
+        <div class="form-actions"><button type="submit">Começar meus 90 dias</button></div>
+      </form>`;
+    document.getElementById("purpose-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      try {
+        await api("/api/purpose", {
+          method: "PUT",
+          body: JSON.stringify({ text: f.text.value, reason: f.reason.value }),
+        });
+        toast("Propósito salvo. Comece hoje!");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+    return;
+  }
+
+  const today = todayISO();
+  const slots = purposeTodaySlots(cycle);
+  const progress = Math.min(100, Math.round((cycle.day / cycle.cycle_days) * 100));
+  const status = cycle.completed
+    ? "Ciclo concluído"
+    : cycle.day < 1
+      ? "Ciclo começa em breve"
+      : cycle.day >= cycle.cycle_days
+        ? "Último dia do ciclo"
+        : `Dia ${cycle.day} de ${cycle.cycle_days}`;
+  const checkinButtons = cycle.slots.map((slot) => `
+    <button type="button" class="purpose-checkin-btn ${slots.has(slot) ? "done" : ""}"
+      data-slot="${slot}" ${cycle.completed ? "disabled" : ""}>
+      ${slots.has(slot) ? "✓" : "○"} ${slot === "morning" ? "Li pela manhã" : "Li à noite"}
+    </button>`).join("");
+
+  app.innerHTML = `
+    <h2>Propósito 90 dias</h2>
+    <section class="purpose-hero">
+      <div class="purpose-hero-head">
+        <span class="purpose-status">${esc(status)}</span>
+        <span class="purpose-streak">Sequência: ${cycle.streak} dia(s)</span>
+      </div>
+      <blockquote class="purpose-statement">${esc(cycle.text)}</blockquote>
+      ${cycle.reason ? `<p class="purpose-reason">${esc(cycle.reason)}</p>` : ""}
+      <div class="bar purpose-bar"><div class="bar-fill" style="width:${progress}%"></div></div>
+      <p class="placeholder">${cycle.complete_days} dia(s) completo(s) · ${cycle.total_checkins} leitura(s) · ${cycle.days_left} dia(s) restante(s) · ${fmtDate(cycle.start_date)} a ${fmtDate(cycle.end_date)}</p>
+      <div class="purpose-checkin">${checkinButtons}</div>
+      <p class="section-caption">Leia em voz alta, com emoção, como se já tivesse alcançado. Marque aqui as duas leituras de hoje.</p>
+    </section>
+
+    <h3>Calendário de 90 dias</h3>
+    <div class="purpose-legend">
+      <span><i class="complete"></i> Completo</span>
+      <span><i class="partial"></i> Parcial</span>
+      <span><i></i> Pendente</span>
+      <span><i class="today"></i> Hoje</span>
+    </div>
+    ${purposeCalendar(cycle)}
+
+    <h3>Editar propósito</h3>
+    ${purposeEditForm(cycle)}
+    <div class="purpose-actions">
+      <button type="button" class="btn-danger" id="purpose-restart">Reiniciar ciclo</button>
+    </div>`;
+
+  app.querySelectorAll(".purpose-checkin-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const slot = btn.dataset.slot;
+      const wasDone = slots.has(slot);
+      try {
+        await togglePurposeCheckin(slot, wasDone);
+        toast(wasDone ? "Check-in desfeito" : "Check-in registrado!");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+
+  document.getElementById("purpose-edit-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      await api("/api/purpose", {
+        method: "PUT",
+        body: JSON.stringify({ text: f.text.value, reason: f.reason.value }),
+      });
+      toast("Propósito atualizado!");
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById("purpose-restart").addEventListener("click", async () => {
+    if (!confirmAction("Reiniciar o ciclo hoje? O progresso e os check-ins atuais serão apagados.")) return;
+    try {
+      await api("/api/purpose/restart", { method: "POST" });
+      toast("Novo ciclo iniciado!");
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
 // ---------- rotas ----------
 
 const routes = {
   "#/painel": viewDashboard,
+  "#/proposito": viewPurpose,
   "#/contas": viewAccounts,
   "#/extrato": viewTransactions,
   "#/orcamento": viewBudget,

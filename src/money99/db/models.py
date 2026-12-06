@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -149,6 +149,30 @@ class AnnualBudgetRow(Base):
     year: Mapped[int] = mapped_column(Integer)
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id"))
     annual_planned: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class PurposeCycleRow(Base):
+    __tablename__ = "purpose_cycles"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    start_date: Mapped[str] = mapped_column(String(10))  # ISO AAAA-MM-DD
+    created_at: Mapped[str] = mapped_column(String(19), default="")
+
+
+class PurposeCheckinRow(Base):
+    __tablename__ = "purpose_checkins"
+    __table_args__ = (
+        UniqueConstraint("cycle_id", "check_date", "slot", name="uq_purpose_checkin"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cycle_id: Mapped[int] = mapped_column(ForeignKey("purpose_cycles.id"))
+    check_date: Mapped[str] = mapped_column(String(10))  # ISO AAAA-MM-DD
+    slot: Mapped[str] = mapped_column(String(10), default="morning")  # morning | evening
+    created_at: Mapped[str] = mapped_column(String(19), default="")
 
 
 class UserRow(Base):

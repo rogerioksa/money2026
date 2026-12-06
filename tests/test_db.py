@@ -379,3 +379,51 @@ def test_create_app_backs_up_legacy_database(tmp_path, monkeypatch):
     backups = list((data_dir / "backups").glob("money99-*-pre-migration.sqlite"))
     assert len(backups) == 1
     assert app.config["MIGRATION_BACKUP"] == backups[0]
+
+
+def test_purpose_cycle_crud_and_restart(tmp_path):
+    engine, session = setup_db(tmp_path)
+    repo = Repository(session)
+    assert repo.get_purpose_cycle() is None
+
+    cycle = repo.save_purpose_cycle("meu proposito", "porque sim", start_date="2026-01-01")
+    assert cycle.text == "MEU PROPOSITO"
+    assert cycle.reason == "PORQUE SIM"
+    assert cycle.start_date == "2026-01-01"
+    assert repo.get_purpose_cycle().id == cycle.id
+
+    repo.add_purpose_checkin(cycle.id, "2026-01-01", "morning")
+    repo.add_purpose_checkin(cycle.id, "2026-01-01", "morning")  # idempotente
+    repo.add_purpose_checkin(cycle.id, "2026-01-01", "evening")
+    assert len(repo.list_purpose_checkins(cycle.id)) == 2
+
+    updated = repo.save_purpose_cycle("novo", "motivo", start_date="2026-01-01")
+    assert updated.text == "NOVO"
+    assert repo.get_purpose_cycle().start_date == "2026-01-01"
+
+    restarted = repo.restart_purpose_cycle(start_date="2026-02-01")
+    assert restarted.start_date == "2026-02-01"
+    assert repo.list_purpose_checkins(cycle.id) == []
+    assert repo.delete_purpose_checkin(cycle.id, "2026-01-01", "morning") is False
+
+
+def test_legacy_database_gets_purpose_tables(tmp_path):
+    """Banco anterior (sem tabelas de proposito) e migrado sem perder dados."""
+    db_file = tmp_path / "legacy_purpose.sqlite"
+    engine = connect(db_file)
+    init_db(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE purpose_checkins"))
+        conn.execute(text("DROP TABLE purpose_cycles"))
+
+    init_db(engine)
+
+    with engine.connect() as conn:
+        tables = {
+            r[0]
+            for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table'"))
+        }
+        assert {"purpose_cycles", "purpose_checkins"} <= tables
+        cols = {r[1] for r in conn.execute(text("PRAGMA table_info(purpose_cycles)"))}
+        assert {"profile_id", "text", "reason", "start_date", "created_at"} <= cols
+        assert conn.execute(text("PRAGMA user_version")).scalar() == SCHEMA_VERSION

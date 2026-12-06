@@ -902,6 +902,174 @@
     @apply my-2;
   }
 
+  .purpose-card {
+    border-left-color: var(--money-accent);
+  }
+
+  .purpose-text {
+    font-size: 1.05rem;
+    line-height: 1.35;
+    font-weight: 600;
+    white-space: pre-line;
+  }
+
+  .purpose-empty {
+    font-size: 1.15rem;
+  }
+
+  .purpose-quick {
+    @apply flex flex-wrap items-center gap-2;
+    margin-top: 0.25rem;
+  }
+
+  .purpose-quick .btn-link.done {
+    font-weight: 700;
+  }
+
+  .purpose-hero {
+    @apply rounded-xl border p-5;
+    border-color: var(--money-border);
+    border-left: 4px solid var(--money-accent);
+    background-color: var(--money-surface);
+    box-shadow: var(--money-shadow);
+  }
+
+  .purpose-hero-head {
+    @apply flex flex-wrap items-center justify-between gap-2;
+  }
+
+  .purpose-status {
+    @apply text-xs font-bold uppercase tracking-[0.06em];
+    color: var(--money-accent);
+  }
+
+  .purpose-streak {
+    @apply text-xs;
+    color: var(--money-muted);
+  }
+
+  .purpose-statement {
+    margin: 0.75rem 0 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: pre-line;
+  }
+
+  .purpose-reason {
+    margin: 0.5rem 0 0;
+    color: var(--money-muted);
+    white-space: pre-line;
+  }
+
+  .purpose-bar {
+    margin: 0.9rem 0 0.5rem;
+  }
+
+  .purpose-checkin {
+    @apply flex flex-wrap gap-2.5;
+    margin-top: 0.75rem;
+  }
+
+  .purpose-checkin-btn {
+    min-width: 10rem;
+  }
+
+  .purpose-checkin-btn.done {
+    border: 1px solid var(--money-accent);
+    background-color: color-mix(in srgb, var(--money-accent) 18%, var(--money-surface));
+    color: var(--money-fg);
+    box-shadow: none;
+  }
+
+  .purpose-calendar {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
+    gap: 4px;
+    margin-bottom: 1rem;
+  }
+
+  .purpose-day {
+    @apply flex items-center justify-center rounded-md border text-xs;
+    min-height: 38px;
+    border-color: var(--money-border);
+    background-color: var(--money-surface);
+    color: var(--money-fg);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .purpose-day.partial {
+    border-color: color-mix(in srgb, var(--money-accent) 45%, var(--money-border));
+    background-color: color-mix(in srgb, var(--money-accent) 22%, var(--money-surface));
+  }
+
+  .purpose-day.complete {
+    border-color: var(--money-accent);
+    background-color: var(--money-accent);
+    color: #fff;
+  }
+
+  .purpose-day.today {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--money-accent) 60%, transparent);
+    font-weight: 700;
+  }
+
+  .purpose-day.future {
+    opacity: 0.45;
+  }
+
+  .purpose-legend {
+    @apply flex flex-wrap items-center gap-3;
+    margin: 0 0 0.75rem;
+    color: var(--money-muted);
+    font-size: 0.75rem;
+  }
+
+  .purpose-legend span {
+    @apply inline-flex items-center gap-1.5;
+  }
+
+  .purpose-legend i {
+    @apply inline-block rounded;
+    width: 12px;
+    height: 12px;
+    border: 1px solid var(--money-border);
+    background-color: var(--money-surface);
+  }
+
+  .purpose-legend i.partial {
+    border-color: color-mix(in srgb, var(--money-accent) 45%, var(--money-border));
+    background-color: color-mix(in srgb, var(--money-accent) 22%, var(--money-surface));
+  }
+
+  .purpose-legend i.complete {
+    border-color: var(--money-accent);
+    background-color: var(--money-accent);
+  }
+
+  .purpose-legend i.today {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--money-accent) 60%, transparent);
+  }
+
+  .purpose-actions {
+    @apply mt-6 flex justify-end;
+  }
+
+  .purpose-form label {
+    flex: 1 1 100%;
+  }
+
+  .purpose-form textarea {
+    width: 100%;
+    min-height: 5rem;
+    resize: vertical;
+  }
+
+  .purpose-form .form-actions {
+    @apply flex justify-end;
+    flex: 0 0 100%;
+  }
+
   .report-overlay {
     @apply fixed inset-0 z-50 flex flex-col bg-white;
   }
@@ -972,5 +1140,140 @@
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
+  }
+}
+
+@layer components {
+  .money-spell-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .money-spell-mirror {
+    position: fixed;
+    margin: 0;
+    border: 0;
+    overflow: hidden;
+    background: transparent;
+    color: transparent;
+    pointer-events: none;
+  }
+
+  .money-spell-text {
+    margin: 0;
+    padding: 0;
+    color: transparent;
+    white-space: inherit;
+    will-change: transform;
+  }
+
+  .money-spell-mark {
+    text-decoration-line: underline;
+    text-decoration-style: wavy;
+    text-decoration-color: var(--money-danger);
+    text-decoration-skip-ink: none;
+    text-underline-offset: 2px;
+    text-decoration-thickness: 1px;
+  }
+
+  .money-spell-hit {
+    position: fixed;
+    pointer-events: auto;
+    cursor: pointer;
+    border-radius: 3px;
+    background-color: transparent;
+  }
+
+  .money-spell-hit:hover {
+    background-color: color-mix(in srgb, var(--money-danger) 14%, transparent);
+  }
+
+  .money-spell-pop {
+    position: fixed;
+    z-index: 80;
+    min-width: 190px;
+    max-width: 280px;
+    max-height: 320px;
+    overflow: auto;
+    padding: 6px;
+    border: 1px solid var(--money-border);
+    border-radius: 10px;
+    background-color: var(--money-surface);
+    color: var(--money-fg);
+    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.2);
+    font-size: 13px;
+  }
+
+  .money-spell-pop[hidden] {
+    display: none;
+  }
+
+  .money-spell-pop-head {
+    margin-bottom: 4px;
+    padding: 4px 8px 6px;
+    overflow: hidden;
+    border-bottom: 1px solid color-mix(in srgb, var(--money-border) 60%, transparent);
+    color: var(--money-muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .money-spell-sugg {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .money-spell-sugg-item,
+  .money-spell-action {
+    display: block;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 500;
+    text-align: left;
+    box-shadow: none;
+    cursor: pointer;
+  }
+
+  .money-spell-sugg-item:hover,
+  .money-spell-sugg-item:focus-visible {
+    background-color: var(--money-accent-soft);
+    color: var(--money-fg);
+    outline: none;
+  }
+
+  .money-spell-actions {
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid color-mix(in srgb, var(--money-border) 60%, transparent);
+  }
+
+  .money-spell-action {
+    color: var(--money-accent);
+    font-size: 12px;
+  }
+
+  .money-spell-action:hover,
+  .money-spell-action:focus-visible {
+    background-color: var(--money-accent-soft);
+    outline: none;
+  }
+
+  .money-spell-empty {
+    margin: 0;
+    padding: 6px 8px;
+    color: var(--money-muted);
+    font-size: 12px;
   }
 }
