@@ -853,6 +853,29 @@
     @apply bg-amber-100 text-amber-800;
   }
 
+  .badge.overdue {
+    @apply bg-red-100 text-red-800;
+  }
+
+  .txn-section {
+    @apply mb-5;
+  }
+
+  .txn-section-head {
+    @apply mb-2 flex flex-wrap items-baseline gap-x-3 border-b pb-1;
+    border-color: var(--money-border);
+  }
+
+  .txn-section-head h3 {
+    @apply m-0 text-base font-semibold;
+    color: var(--money-fg);
+  }
+
+  .txn-section-total {
+    @apply text-base font-semibold;
+    font-variant-numeric: tabular-nums;
+  }
+
   tr.total-row td {
     @apply border-t-2 border-stone-300 font-bold;
   }
@@ -907,6 +930,33 @@
 
   .txn-form-new {
     @apply border-t-0;
+  }
+
+  .bulk-panel {
+    @apply mb-3 mt-0 flex flex-wrap gap-x-4 gap-y-3;
+  }
+
+  .filter-panel {
+    @apply mb-3 flex flex-col gap-3;
+  }
+
+  .filter-form-flat {
+    @apply border-0 bg-transparent p-0 shadow-none;
+    box-shadow: none;
+    background-color: transparent;
+  }
+
+  .bulk-groups {
+    @apply flex flex-wrap gap-x-4 gap-y-3;
+  }
+
+  .bulk-group {
+    @apply flex flex-wrap items-end gap-3;
+  }
+
+  .bulk-group-title {
+    @apply w-full text-xs font-semibold uppercase tracking-wide;
+    color: var(--money-muted);
   }
 
   .flow-tabs {

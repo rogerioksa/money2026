@@ -226,6 +226,7 @@ são mantidos.
 | POST | `/api/titles` | Cria título avulso. |
 | POST | `/api/titles/series` | Cria uma série de parcelas recorrentes. |
 | PUT | `/api/titles/<id>` | Atualiza. |
+| POST | `/api/titles/batch-edit` | Edita vários títulos em aberto/parciais de uma vez (`ids` + `changes`). |
 | DELETE | `/api/titles/<id>` | Exclui (desvincula transações). |
 | DELETE | `/api/titles/series/<recurrence_id>` | Exclui as parcelas em aberto da série. |
 | POST | `/api/titles/<id>/pay` | Baixa (parcial ou total). |
@@ -264,6 +265,16 @@ transação com descrição `DESCRICAO (PARCELA N/TOTAL)`, já vinculada ao tít
 atualizados. `DELETE /api/titles/series/<recurrence_id>` remove apenas parcelas
 `open`/`cancelled` e preserva `paid`/`partial` (histórico), desvinculando
 transações das parcelas removidas; retorna `{ok, deleted, kept}`.
+
+`POST /api/titles/batch-edit` edita em lote as parcelas/títulos a vencer
+(apenas `open`/`partial`): corpo `{ids: [...], changes: {...}}`, onde
+`changes` aceita `category_id`, `cost_center_id`, `account_id` (inteiro ou
+`null` para limpar), `description`, `amount` (novo valor em centavos para
+todos; não pode ficar abaixo do já pago de nenhum deles) e
+`due_date_shift_days` (desloca o
+vencimento de todos pelo mesmo número de dias). Campos ausentes mantêm o
+valor atual; a operação é atômica e responde `{updated, items}`. No Extrato,
+a barra de lote seleciona por categoria ou por checkbox nas linhas de título.
 
 ## Importação — `/api/import`
 

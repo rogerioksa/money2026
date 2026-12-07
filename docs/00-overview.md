@@ -40,10 +40,18 @@ webview_pack.spec                 # build do Money2026.exe
   topo da tela: **1 Conta → 2 Extrato → 3 Importar**. A rota abre o Extrato;
   as etapas mantêm as rotas `#/contas`, `#/extrato?conta=…` e `#/importar`.
 - `#/contas` — CRUD de contas com saldo (etapa 1 de Movimentação).
-- `#/extrato` — transações com filtros, lançamento rápido e conciliação
-  (individual e em massa para itens visíveis). Títulos a pagar/receber em
-  aberto ou parciais aparecem **na mesma lista**, dentro do dia do vencimento e
-  marcados como `previsto` (não somam no saldo). Um lançamento importado pode
+- `#/extrato` — filtro único no topo (conta, busca por descrição com
+  autofill das descrições já lançadas — aplica ao filtrar, sem busca
+  instantânea ao digitar —, visão Correntes por padrão, com opção Somente
+  futuras e Todas — por data até/depois de hoje, período) e a lista separada em
+  **Movimentação corrente** (até hoje; títulos vencidos marcados) e
+  **Movimentação futura** (lançamentos futuros e títulos previstos), cada uma
+  com total próprio; lançamento rápido e conciliação (individual e em massa
+  para itens visíveis) e edição em lote das parcelas a vencer (checkbox nas
+  linhas de título, com os dados no formulário Lançamento). Títulos a
+  pagar/receber em aberto ou parciais aparecem na seção do seu dia de
+  vencimento (corrente quando vencidos/vencendo hoje; futura quando
+  previstos) e não somam no saldo. Um lançamento importado pode
   ser vinculado ao título (**Baixar título**) para dar baixa sem criar
   transação duplicada; o vínculo fica em `transactions.title_id` e pode ser
   desfeito (**Desvincular**), reabrindo o título. O formulário único de

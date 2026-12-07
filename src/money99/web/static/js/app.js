@@ -675,17 +675,26 @@ async function viewTransactions() {
     account_id: accountId || undefined,
     start: params.get("inicio") || "",
     end: params.get("fim") || "",
+    search: params.get("busca") || "",
+    view: ["corrente", "futura", "todas"].includes(params.get("visao")) ? params.get("visao") : "corrente",
   };
 
   const query = new URLSearchParams();
   if (filters.account_id) query.set("account_id", filters.account_id);
   if (filters.start) query.set("start", filters.start);
   if (filters.end) query.set("end", filters.end);
-  const [txns, allTitles, reconciliation] = await Promise.all([
+  const [fetchedTxns, allTitles, reconciliation] = await Promise.all([
     api(`/api/transactions?${query}`),
     api("/api/titles").catch(() => []),
     accountId ? api(`/api/accounts/${accountId}/reconciliation`) : Promise.resolve(null),
   ]);
+  // Busca rápida por descrição (sem acento/caixa), aplicada a transações e títulos previstos.
+  const normalizeText = (s) =>
+    (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
+  const searchNeedle = normalizeText(filters.search).trim();
+  const matchesSearch = (description) =>
+    !searchNeedle || normalizeText(description).includes(searchNeedle);
+  const txns = fetchedTxns.filter((t) => matchesSearch(t.description));
   const selectedTxnIds = new Set();
   const business = currentProfile()?.kind === "business";
   const today = todayISO();
@@ -703,6 +712,7 @@ async function viewTransactions() {
     }
     if (filters.start && title.due_date < filters.start) return false;
     if (filters.end && title.due_date > filters.end) return false;
+    if (!matchesSearch(title.description)) return false;
     return true;
   });
 
@@ -793,14 +803,19 @@ async function viewTransactions() {
     const partial = title.status === "partial"
       ? ` <span class="muted">(${fmtMinor(title.paid_amount)} de ${fmtMinor(title.amount)})</span>`
       : "";
+    const titleBadge = title.due_date < today
+      ? '<span class="badge overdue">vencido</span>'
+      : title.due_date === today
+        ? '<span class="badge">hoje</span>'
+        : '<span class="badge future">previsto</span>';
     const seriesAction = title.recurrence_id
       && title.installment_no === firstInstallment[title.recurrence_id]
       ? '<button class="btn-link danger" data-title-action="delete-series">Excluir série</button>'
       : "";
     return `
       <tr class="title-row" data-title-id="${title.id}" data-state="${esc(title.status)}">
-        <td class="cell-select"></td>
-        <td class="cell-date">${fmtDate(title.due_date)} <span class="badge future">previsto</span></td>
+        <td class="cell-select"><input type="checkbox" data-title-select="${title.id}" title="Selecionar para edição em lote"></td>
+        <td class="cell-date">${fmtDate(title.due_date)} ${titleBadge}</td>
         <td class="cell-desc"><span class="title-kind ${direction}">${kind}</span> ${esc(title.description)} ${recurrence}${partial}</td>
         <td class="cell-account">${title.account_id != null ? esc(accountName(title.account_id)) : "—"}</td>
         <td class="cell-cat">${title.category_id != null
@@ -829,7 +844,8 @@ async function viewTransactions() {
     titlesByDate.get(title.due_date).push(title);
   }
 
-  const dayGroups = [];
+  const currentGroups = [];
+  const futureGroups = [];
   const dateKeys = Array.from(new Set([
     ...groupedByDate.keys(),
     ...titlesByDate.keys(),
@@ -848,16 +864,21 @@ async function viewTransactions() {
       ? (accountId
         ? `Saldo do dia: <b>${fmtMinor(dayBalance ?? 0)}</b>`
         : `Movimento do dia: <b>${fmtMinor(stats.movement)}</b>`)
-      : `Previsão do dia: <b>${fmtMinor(titleSum)}</b>`;
+      : dateKey < today
+        ? `Vencido no dia: <b>${fmtMinor(titleSum)}</b>`
+        : dateKey === today
+          ? `Vence hoje: <b>${fmtMinor(titleSum)}</b>`
+          : `Previsão do dia: <b>${fmtMinor(titleSum)}</b>`;
+    const titleCountWord = dateKey > today ? "previsto(s)" : dateKey < today ? "vencido(s)" : "vence(m) hoje";
     const countLabel = [
       stats.count ? `${stats.count} lançamento(s)` : "",
-      dayTitles.length ? `${dayTitles.length} previsto(s)` : "",
+      dayTitles.length ? `${dayTitles.length} ${titleCountWord}` : "",
     ].filter(Boolean).join(" · ");
 
     const dayRows = dayTxns.map(txnRowHtml).join("")
       + dayTitles.map(titleRowHtml).join("");
 
-    dayGroups.push(`
+    const dayCardHtml = `
       <div class="txn-day-card">
         <div class="txn-day-card-header">
           <span class="txn-day-date">${fmtDate(dateKey)}</span>
@@ -873,20 +894,66 @@ async function viewTransactions() {
           </tr></thead>
           <tbody>${dayRows}</tbody>
         </table>
-      </div>`);
+      </div>`;
+    if (dateKey <= today) currentGroups.push(dayCardHtml);
+    else futureGroups.push(dayCardHtml);
   }
-
-  const bulkBar = `
-    <div class="form-row form-flex" style="margin:8px 0;">
-      <button type="button" id="bulk-delete-btn" class="btn-link danger" disabled>Excluir selecionados</button>
-      <button type="button" id="bulk-reconcile-btn" class="btn-link" disabled>Conciliar selecionados</button>
-      <button type="button" id="bulk-unreconcile-btn" class="btn-link" disabled>Desconciliar selecionados</button>
-      <label>Categoria em massa
-        <select id="bulk-category">${categorySelectHtml(null)}</select>
-      </label>
-      <button type="button" id="bulk-category-btn" class="btn-link" disabled>Aplicar categoria</button>
-    </div>`;
-  const rows = dayGroups.length ? `${bulkBar}<div class="txn-day-list">${dayGroups.join("")}</div>` : '<div class="placeholder">Sem transações.</div>';
+  // Corrente (até hoje) x futura (depois de hoje): totais por seção.
+  const currentMovementTotal = txns
+    .filter((t) => t.date <= today)
+    .reduce((sum, t) => sum + signedMovement(t), 0);
+  const futureMovementTotal = txns
+    .filter((t) => t.date > today)
+    .reduce((sum, t) => sum + signedMovement(t), 0);
+  const currentTitles = openTitles.filter((t) => t.due_date <= today);
+  const futureTitles = openTitles.filter((t) => t.due_date > today);
+  const currentTitlesTotal = currentTitles.reduce((sum, t) => sum + titleMovement(t), 0);
+  const futureTitlesTotal = futureTitles.reduce((sum, t) => sum + titleMovement(t), 0);
+  const currentCount = txns.filter((t) => t.date <= today).length + currentTitles.length;
+  const futureCount = txns.filter((t) => t.date > today).length + futureTitles.length;
+  const txnSectionHtml = (title, groups, total, hintParts) => (groups.length ? `
+    <section class="txn-section">
+      <div class="txn-section-head">
+        <h3>${title}</h3>
+        <span class="txn-section-total ${total < 0 ? "neg" : total > 0 ? "pos" : "muted"}">${fmtMinor(total)}</span>
+        <span class="muted">${hintParts.filter(Boolean).join(" · ")}</span>
+      </div>
+      <div class="txn-day-list">${groups.join("")}</div>
+    </section>` : "");
+  const sectionParts = [];
+  if (filters.view !== "futura") {
+    sectionParts.push(txnSectionHtml(
+      "Movimentação corrente",
+      currentGroups,
+      currentMovementTotal,
+      [
+        `${currentCount} item(ns)`,
+        currentTitles.length
+          ? `${currentTitles.length} título(s) vencendo/vencido(s) em aberto: ${fmtMinor(currentTitlesTotal)}`
+          : "",
+      ],
+    ));
+  }
+  if (filters.view !== "corrente") {
+    sectionParts.push(txnSectionHtml(
+      "Movimentação futura",
+      futureGroups,
+      futureMovementTotal + futureTitlesTotal,
+      [
+        `${futureCount} item(ns)`,
+        futureTitles.length ? `${futureTitles.length} previsto(s): ${fmtMinor(futureTitlesTotal)}` : "",
+      ],
+    ));
+  }
+  const rows = sectionParts.join("") || `<div class="placeholder">${
+    searchNeedle
+      ? `Nenhum lançamento encontrado para “${esc(filters.search)}”.`
+      : filters.view === "futura"
+        ? "Nenhuma movimentação futura."
+        : filters.view === "corrente"
+          ? "Nenhuma movimentação corrente."
+          : "Sem transações."
+  }</div>`;
 
   const reconBanner = reconciliation ? `
     <div class="recon-panel">
@@ -918,16 +985,9 @@ async function viewTransactions() {
   const currentTxns = txns.filter((t) => t.date <= today);
   const futureTxns = txns.filter((t) => t.date > today);
   const movementTotal = currentTxns.reduce((sum, t) => sum + signedMovement(t), 0);
-  const futureTotal = futureTxns.reduce((sum, t) => sum + signedMovement(t), 0);
   const finalBalance = accountId
     ? (reconciliation?.balance || 0)
     : cache.accounts.reduce((sum, a) => sum + (a.balance || 0), 0);
-  const payableTotal = openTitles
-    .filter((title) => title.type !== "receivable")
-    .reduce((sum, title) => sum + remainingOf(title), 0);
-  const receivableTotal = openTitles
-    .filter((title) => title.type === "receivable")
-    .reduce((sum, title) => sum + remainingOf(title), 0);
 
   app.innerHTML = `
     ${movimentacaoTabs("extrato")}
@@ -939,10 +999,19 @@ async function viewTransactions() {
           ${selectOptions(cache.accounts, accountId)}
         </select>
       </label>
+      <label>Busca <input type="text" name="search" id="txn-search" value="${esc(filters.search)}" placeholder="descrição…" maxlength="120" list="txn-search-options"></label>
+      <label>Movimentações
+        <select name="view" id="txn-view" title="Correntes: até hoje. Futuras: data posterior a hoje.">
+          <option value="corrente" ${filters.view === "corrente" ? "selected" : ""}>Correntes</option>
+          <option value="futura" ${filters.view === "futura" ? "selected" : ""}>Somente futuras</option>
+          <option value="todas" ${filters.view === "todas" ? "selected" : ""}>Todas</option>
+        </select>
+      </label>
       <label>De <input type="date" name="start" value="${esc(filters.start)}"></label>
       <label>Até <input type="date" name="end" value="${esc(filters.end)}"></label>
       <button type="submit">Filtrar</button>
     </form>
+    <datalist id="txn-search-options"></datalist>
     ${reconBanner}
     <div class="txn-scroll">
       ${rows}
@@ -953,12 +1022,6 @@ async function viewTransactions() {
         <span class="txn-balance-detail">
           movimentos até hoje ${fmtMinor(movementTotal)}
         </span>
-        ${futureTxns.length ? `<span class="txn-future">Lançamentos futuros:
-          <b>${fmtMinor(futureTotal)}</b> (${futureTxns.length})</span>` : ""}
-        ${openTitles.length ? `<span class="txn-titles-open">Previstos em aberto:
-          a pagar <b class="neg">${fmtMinor(-payableTotal)}</b> ·
-          a receber <b class="pos">${fmtMinor(receivableTotal)}</b>
-          (${openTitles.length})</span>` : ""}
       </div>
       <form id="entry-form" class="form-row form-flex txn-form-new">
         <label title="Movimentação do extrato ou título a pagar/receber">Lançamento
@@ -1013,20 +1076,42 @@ async function viewTransactions() {
         <p class="title-recurrence-hint section-caption" id="entry-recurrence-hint" data-title-only hidden>
           Ex.: consórcio em 120 parcelas mensais. Cada parcela vira um título com seu próprio vencimento.
         </p>
+        <p class="title-recurrence-hint section-caption" id="entry-batch-hint" hidden></p>
         <button type="submit">Lançar</button>
       </form>
       <datalist id="entry-description-options"></datalist>
     </div>`;
 
-  document.getElementById("filter-form").addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const form = ev.target;
+  const applyTxnFilters = () => {
+    const form = document.getElementById("filter-form");
     const p = new URLSearchParams();
     if (form.account_id.value) p.set("conta", form.account_id.value);
+    if (form.search.value.trim()) p.set("busca", form.search.value.trim());
+    const viewSel = form.querySelector('[name="view"]');
+    if (viewSel && viewSel.value && viewSel.value !== "corrente") p.set("visao", viewSel.value);
     if (form.start.value) p.set("inicio", form.start.value);
     if (form.end.value) p.set("fim", form.end.value);
-    location.hash = `#/extrato?${p}`;
+    const next = `#/extrato?${p}`;
+    if (next !== location.hash) location.hash = next;
+  };
+
+  document.getElementById("filter-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    applyTxnFilters();
   });
+
+  // O select de visão aplica na hora, sem precisar clicar em Filtrar.
+  const viewSelect = document.getElementById("txn-view");
+  if (viewSelect) {
+    viewSelect.addEventListener("change", applyTxnFilters);
+  }
+
+  // Busca: autofill com as descrições já lançadas; aplica ao Filtrar/Enter
+  // (sem busca instantânea conforme a digitação).
+  const searchInput = document.getElementById("txn-search");
+  if (searchInput) {
+    wireDescriptionAutocomplete(searchInput, "txn-search-options");
+  }
 
   const reconcileVisibleBtn = document.getElementById("reconcile-visible-btn");
   const unreconcileVisibleBtn = document.getElementById("unreconcile-visible-btn");
@@ -1140,13 +1225,18 @@ async function viewTransactions() {
   const recurrenceCountLabel = document.getElementById("entry-recurrence-count-label");
   const recurrenceHint = document.getElementById("entry-recurrence-hint");
   const entrySubmit = entryForm.querySelector('button[type="submit"]');
+  const entryBatchHint = document.getElementById("entry-batch-hint");
   const DRAFT_KEY = "money99:txn-draft";
   let editingTitleId = null;
+  const selectedTitleIds = new Set();
+  let batchSnapshot = null;
+  let lastBatchKey = "";
 
   const isTitleMode = () => entryKind.value !== "transaction";
 
   const syncRecurrenceFields = () => {
-    const active = isTitleMode() && !!recurrenceKind.value && editingTitleId === null;
+    const active = isTitleMode() && !!recurrenceKind.value
+      && editingTitleId === null && !batchSnapshot;
     recurrenceIntervalLabel.hidden = !active;
     recurrenceCountLabel.hidden = !active;
     recurrenceHint.hidden = !active;
@@ -1166,6 +1256,12 @@ async function viewTransactions() {
     entryForm.querySelector('[name="amount"]').placeholder = titleMode ? "0,00" : "-50,00";
     entryAccount.required = !titleMode;
     entryDesc.required = titleMode;
+    if (batchSnapshot) {
+      entryDesc.required = false;
+      entryForm.amount.required = false;
+    }
+    entryKind.disabled = !!batchSnapshot;
+    if (entryBatchHint) entryBatchHint.hidden = !batchSnapshot;
     entryForm.querySelectorAll("[data-title-only]").forEach((el) => { el.hidden = !titleMode; });
     entryForm.querySelectorAll("[data-txn-only]").forEach((el) => { el.hidden = titleMode; });
     if (!titleMode) {
@@ -1173,13 +1269,23 @@ async function viewTransactions() {
       recurrenceKind.value = "";
     }
     syncRecurrenceFields();
-    const label = editingTitleId !== null ? "Salvar alterações" : titleMode ? "Salvar título" : "Lançar";
+    const label = batchSnapshot
+      ? `Aplicar em lote (${selectedTitleIds.size})`
+      : editingTitleId !== null ? "Salvar alterações" : titleMode ? "Salvar título" : "Lançar";
     entrySubmit.textContent = label;
     entrySubmit.dataset.defaultLabel = label;
   };
 
   const startTitleEdit = (title) => {
     if (!title) return;
+    selectedTitleIds.clear();
+    batchSnapshot = null;
+    lastBatchKey = "";
+    app.querySelectorAll("[data-title-select]").forEach((box) => { box.checked = false; });
+    const batchCountEl = document.getElementById("title-batch-count");
+    if (batchCountEl) batchCountEl.textContent = "Nenhum título selecionado";
+    const batchClearBtn = document.getElementById("title-batch-clear");
+    if (batchClearBtn) batchClearBtn.disabled = true;
     editingTitleId = title.id;
     entryKind.value = title.type;
     entryDesc.value = title.description || "";
@@ -1194,6 +1300,68 @@ async function viewTransactions() {
     entryDesc.focus();
   };
 
+  // Ao selecionar títulos, os dados comuns a todos aparecem no formulário
+  // Lançamento para edição em lote (envio compara com o snapshot abaixo).
+  const BATCH_MIXED = "__mixed__";
+  const uniformValue = (values) =>
+    values.every((v) => v === values[0]) ? values[0] : BATCH_MIXED;
+  const syncTitleBatchForm = () => {
+    const selected = openTitles.filter((t) => selectedTitleIds.has(t.id));
+    if (!selected.length) {
+      if (batchSnapshot) {
+        batchSnapshot = null;
+        editingTitleId = null;
+        entryKind.value = "transaction";
+        entryDesc.value = "";
+        entryForm.category_id.value = "";
+        entryForm.cost_center_id.value = "";
+        entryAccount.value = cache.accounts[0] ? String(cache.accounts[0].id) : "";
+        entryForm.amount.value = "";
+        entryForm.date.value = todayISO();
+        recurrenceKind.value = "";
+        if (entryForm.doc_issued) entryForm.doc_issued.checked = false;
+        syncEntryMode();
+      }
+      lastBatchKey = "";
+      return;
+    }
+    const batchKey = [...selectedTitleIds].sort((a, b) => a - b).join(",");
+    if (batchKey === lastBatchKey && batchSnapshot) return;
+    lastBatchKey = batchKey;
+
+    editingTitleId = null;
+    const typeU = uniformValue(selected.map((t) => t.type));
+    if (typeU !== BATCH_MIXED) entryKind.value = typeU;
+    const descU = uniformValue(selected.map((t) => t.description));
+    const catU = uniformValue(selected.map((t) => t.category_id));
+    const ccU = uniformValue(selected.map((t) => t.cost_center_id));
+    const acctU = uniformValue(selected.map((t) => t.account_id));
+    const amtU = uniformValue(selected.map((t) => t.amount));
+    batchSnapshot = {
+      baseDueDate: selected.map((t) => t.due_date).sort()[0],
+      description: descU,
+      category_id: catU,
+      cost_center_id: ccU,
+      account_id: acctU,
+      amount: amtU,
+    };
+    entryDesc.value = descU === BATCH_MIXED ? "" : descU;
+    entryForm.category_id.value = catU === BATCH_MIXED || catU == null ? "" : String(catU);
+    entryForm.cost_center_id.value = ccU === BATCH_MIXED || ccU == null ? "" : String(ccU);
+    entryAccount.value = acctU === BATCH_MIXED || acctU == null ? "" : String(acctU);
+    entryForm.amount.value = amtU === BATCH_MIXED ? "" : fmtMinor(amtU);
+    entryForm.date.value = batchSnapshot.baseDueDate;
+    recurrenceKind.value = "";
+    if (entryBatchHint) {
+      entryBatchHint.textContent =
+        `Edição em lote: ${selected.length} título(s) selecionado(s). ` +
+        "O Lançamento mostra os valores comuns a todos (vazio = valores diferentes entre eles); " +
+        "altere os campos desejados e clique em Aplicar em lote. " +
+        "O vencimento inicial é o do título mais próximo — mudar a data desloca todos pelo mesmo número de dias.";
+    }
+    syncEntryMode();
+  };
+
   wireCategorySelect(entryForm.querySelector('[name="category_id"]'));
   wireCostCenterSelect(entryForm.querySelector('[name="cost_center_id"]'));
   wireDescriptionAutocomplete(entryDesc, "entry-description-options");
@@ -1206,6 +1374,66 @@ async function viewTransactions() {
   entryForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const amount = parseBRL(entryForm.amount.value);
+
+    if (batchSnapshot && selectedTitleIds.size) {
+      const snap = batchSnapshot;
+      const changes = {};
+      const curDesc = entryDesc.value.trim();
+      if (curDesc && (snap.description === BATCH_MIXED || curDesc !== snap.description)) {
+        changes.description = curDesc;
+      }
+      const diffSelect = (snapshotValue, currentValue) => {
+        if (currentValue === "__new__") return undefined;
+        if (snapshotValue === BATCH_MIXED) {
+          return currentValue ? Number(currentValue) : undefined;
+        }
+        const snapStr = snapshotValue == null ? "" : String(snapshotValue);
+        return currentValue !== snapStr
+          ? (currentValue ? Number(currentValue) : null)
+          : undefined;
+      };
+      const catChange = diffSelect(snap.category_id, entryForm.category_id.value);
+      if (catChange !== undefined) changes.category_id = catChange;
+      const ccChange = diffSelect(snap.cost_center_id, entryForm.cost_center_id.value);
+      if (ccChange !== undefined) changes.cost_center_id = ccChange;
+      const acctChange = diffSelect(snap.account_id, entryAccount.value);
+      if (acctChange !== undefined) changes.account_id = acctChange;
+      if (amount !== null && amount > 0
+        && (snap.amount === BATCH_MIXED || amount !== snap.amount)) {
+        changes.amount = amount;
+      }
+      const curDate = entryForm.date.value;
+      if (curDate && snap.baseDueDate && curDate !== snap.baseDueDate) {
+        const toDay = (iso) => Math.round(new Date(`${iso}T00:00:00Z`).getTime() / 86400000);
+        const shiftDays = toDay(curDate) - toDay(snap.baseDueDate);
+        if (shiftDays) changes.due_date_shift_days = shiftDays;
+      }
+      if (!Object.keys(changes).length) {
+        toast("Altere ao menos um campo do Lançamento para aplicar em lote.", true);
+        return;
+      }
+      if (!confirmAction(
+        `Aplicar as alterações a ${selectedTitleIds.size} título(s) selecionado(s)?`
+      )) return;
+      setSubmitState(entryForm, true, "Aplicando");
+      try {
+        const res = await api("/api/titles/batch-edit", {
+          method: "POST",
+          body: JSON.stringify({ ids: [...selectedTitleIds], changes }),
+        });
+        selectedTitleIds.clear();
+        batchSnapshot = null;
+        lastBatchKey = "";
+        await refreshCache();
+        await navigate();
+        toast(`${res.updated} título(s) atualizado(s) em lote!`);
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        setSubmitState(entryForm, false, "Aplicando");
+      }
+      return;
+    }
 
     if (isTitleMode()) {
       if (!entryDesc.value.trim()) { toast("Informe a descrição do título", true); return; }
@@ -1290,7 +1518,7 @@ async function viewTransactions() {
 
   // Autosave de rascunho do lançamento (títulos não entram no rascunho)
   const saveDraft = () => {
-    if (isTitleMode()) return;
+    if (isTitleMode() || batchSnapshot) return;
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify({
         entry_kind: entryKind.value,
@@ -1445,6 +1673,10 @@ async function viewTransactions() {
     bulkCatBtn.addEventListener("click", async () => {
       if (!selectedTxnIds.size) return;
       const catId = document.getElementById("bulk-category").value;
+      if (catId === "__keep__") {
+        toast("Escolha a categoria em lote (ou “— sem categoria —”) antes de aplicar.", true);
+        return;
+      }
       const categoryId = catId ? Number(catId) : null;
       const scrollY = window.scrollY;
       try {
@@ -1574,6 +1806,69 @@ async function viewTransactions() {
       });
     }
   });
+
+  // Seleção de parcelas/títulos a vencer: os dados comuns vão para o
+  // formulário Lançamento (syncTitleBatchForm) para edição em lote.
+  const batchCountEl = document.getElementById("title-batch-count");
+  const batchClearBtn = document.getElementById("title-batch-clear");
+  const syncTitleBatchBar = () => {
+    const count = selectedTitleIds.size;
+    if (batchCountEl) {
+      batchCountEl.textContent = count
+        ? `${count} título(s) selecionado(s)`
+        : "Nenhum título selecionado";
+    }
+    if (batchClearBtn) batchClearBtn.disabled = count === 0;
+  };
+  app.querySelectorAll("[data-title-select]").forEach((box) => {
+    box.addEventListener("change", () => {
+      const titleId = Number(box.dataset.titleSelect);
+      if (box.checked) selectedTitleIds.add(titleId);
+      else selectedTitleIds.delete(titleId);
+      syncTitleBatchBar();
+      syncTitleBatchForm();
+      if (selectedTitleIds.size) {
+        entryForm.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  });
+  const batchSourceSel = document.getElementById("title-batch-source");
+  const batchSelectCategoryBtn = document.getElementById("title-batch-select-category");
+  if (batchSourceSel && batchSelectCategoryBtn) {
+    batchSourceSel.addEventListener("change", () => {
+      batchSelectCategoryBtn.disabled = !batchSourceSel.value;
+    });
+    batchSelectCategoryBtn.addEventListener("click", () => {
+      const wanted = batchSourceSel.value === "__none__"
+        ? null : Number(batchSourceSel.value);
+      let added = 0;
+      for (const title of openTitles) {
+        if (title.category_id === wanted) {
+          if (!selectedTitleIds.has(title.id)) added += 1;
+          selectedTitleIds.add(title.id);
+        }
+      }
+      app.querySelectorAll("[data-title-select]").forEach((box) => {
+        box.checked = selectedTitleIds.has(Number(box.dataset.titleSelect));
+      });
+      syncTitleBatchBar();
+      syncTitleBatchForm();
+      toast(added
+        ? `${added} parcela(s) a vencer da categoria selecionada(s) — edite no Lançamento abaixo.`
+        : "Nenhuma parcela a vencer dessa categoria na lista.");
+      if (selectedTitleIds.size) {
+        entryForm.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  }
+  if (batchClearBtn) {
+    batchClearBtn.addEventListener("click", () => {
+      selectedTitleIds.clear();
+      app.querySelectorAll("[data-title-select]").forEach((box) => { box.checked = false; });
+      syncTitleBatchBar();
+      syncTitleBatchForm();
+    });
+  }
 }
 
 function startInlineTxnDelete(tr, id) {

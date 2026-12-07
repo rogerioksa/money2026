@@ -7,6 +7,8 @@ sem criar um lançamento duplicado. O vínculo fica em `transactions.title_id`.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from money99.db.repository import Repository
 from money99.domain.title import Title, TitleStatus, TitleType
 from money99.domain.transaction import Transaction
@@ -15,6 +17,121 @@ from money99.domain.transaction import Transaction
 def remaining_amount(title: Title) -> int:
     """Saldo em aberto do título (nunca negativo)."""
     return max(0, title.amount - max(0, title.paid_amount))
+
+
+_BATCH_EDITABLE_FIELDS = {
+    "category_id",
+    "cost_center_id",
+    "account_id",
+    "description",
+    "amount",
+    "due_date_shift_days",
+}
+
+
+def _clean_batch_id(value, field: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} inválido")
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} inválido") from None
+
+
+def batch_edit_titles(
+    repo: Repository, ids, changes: dict | None
+) -> list[Title]:
+    """Edita vários títulos em aberto/parciais de uma só vez.
+
+    `changes` só pode trazer `category_id`, `cost_center_id`, `account_id`
+    (int ou `None` para limpar), `description` (texto não vazio), `amount`
+    (novo valor em centavos para todos) e `due_date_shift_days` (desloca o
+    vencimento de todos pelo mesmo nº de dias). Campos ausentes mantêm o
+    valor atual de cada título. A operação é uma só transação: qualquer
+    erro desfaz tudo.
+    """
+    if not isinstance(ids, (list, tuple)) or not ids:
+        raise ValueError("informe ao menos um título")
+    if not isinstance(changes, dict) or not changes:
+        raise ValueError("nada para alterar")
+    unknown = sorted(set(changes) - _BATCH_EDITABLE_FIELDS)
+    if unknown:
+        raise ValueError(f"campo não permitido em lote: {unknown[0]}")
+
+    unique_ids: list[int] = []
+    seen: set[int] = set()
+    for raw in ids:
+        title_id = _clean_batch_id(raw, "id do título")
+        if title_id <= 0:
+            raise ValueError("id do título inválido")
+        if title_id not in seen:
+            seen.add(title_id)
+            unique_ids.append(title_id)
+    if len(unique_ids) > 5000:
+        raise ValueError("lote grande demais")
+
+    effective: dict = {}
+    for field in ("category_id", "cost_center_id", "account_id"):
+        if field in changes:
+            value = changes[field]
+            effective[field] = (
+                None if value is None else _clean_batch_id(value, field)
+            )
+    if "description" in changes:
+        description = str(changes["description"] or "").strip()
+        if description:
+            effective["description"] = description
+    if "amount" in changes:
+        amount = _clean_batch_id(changes["amount"], "valor")
+        if amount <= 0:
+            raise ValueError("valor deve ser positivo")
+        effective["amount"] = amount
+    shift_days = 0
+    if "due_date_shift_days" in changes:
+        shift_days = _clean_batch_id(
+            changes["due_date_shift_days"], "deslocamento de vencimento"
+        )
+        if abs(shift_days) > 3660:
+            raise ValueError("deslocamento de vencimento inválido")
+        if shift_days:
+            effective["due_date_shift_days"] = shift_days
+    if not effective:
+        raise ValueError("nada para alterar")
+
+    if effective.get("category_id") is not None:
+        repo.get_category(effective["category_id"])
+    if effective.get("cost_center_id") is not None:
+        repo.get_cost_center(effective["cost_center_id"])
+    if effective.get("account_id") is not None:
+        repo.get_account(effective["account_id"])
+
+    titles = [repo.get_title(title_id) for title_id in unique_ids]
+    for title in titles:
+        if title.status not in (TitleStatus.OPEN, TitleStatus.PARTIAL):
+            raise ValueError(
+                "só é possível editar em lote títulos em aberto/parciais"
+            )
+        if "amount" in effective and title.paid_amount > effective["amount"]:
+            raise ValueError(
+                "o novo valor é menor que o já pago de um dos títulos"
+            )
+
+    for title in titles:
+        if "category_id" in effective:
+            title.category_id = effective["category_id"]
+        if "cost_center_id" in effective:
+            title.cost_center_id = effective["cost_center_id"]
+        if "account_id" in effective:
+            title.account_id = effective["account_id"]
+        if "description" in effective:
+            title.description = effective["description"]
+        if "amount" in effective:
+            title.amount = effective["amount"]
+        if shift_days:
+            title.due_date = (
+                date.fromisoformat(title.due_date) + timedelta(days=shift_days)
+            ).isoformat()
+    return [repo.update_title(title) for title in titles]
 
 
 def _settlement_amount(title: Title, txn: Transaction) -> int:

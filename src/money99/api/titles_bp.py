@@ -168,6 +168,25 @@ def update_title(title_id: int):
     return jsonify(_serialize(updated))
 
 
+@bp.post("/batch-edit")
+def batch_edit_titles():
+    """Edita vários títulos em aberto/parciais de uma só vez (parcelas em lote)."""
+    payload = request.get_json(silent=True) or {}
+    repo = get_repo()
+    try:
+        updated = titles_service.batch_edit_titles(
+            repo, payload.get("ids"), payload.get("changes") or {}
+        )
+    except LookupError as exc:
+        return error(str(exc), 404)
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+    return jsonify({
+        "updated": len(updated),
+        "items": [_serialize(t) for t in updated],
+    })
+
+
 @bp.get("/candidates")
 def title_candidates():
     """Títulos em aberto/parciais compatíveis com uma transação.
