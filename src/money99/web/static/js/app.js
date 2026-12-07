@@ -185,12 +185,11 @@ function wireDescriptionAutocomplete(input, datalistId) {
 }
 
 async function refreshCache() {
-  const [accounts, categories, profiles, status, favorecidos, costCenters] = await Promise.all([
+  const [accounts, categories, profiles, status, costCenters] = await Promise.all([
     api("/api/accounts"),
     api("/api/categories"),
     api("/api/profiles"),
     api("/api/auth/status"),
-    api("/api/favorecidos").catch(() => []),
     api("/api/cost-centers").catch(() => []),
   ]);
   cache = {
@@ -198,7 +197,6 @@ async function refreshCache() {
     categories,
     profiles,
     profileId: status.profile_id,
-    favorecidos,
     costCenters,
   };
   renderProfileSelect();
@@ -431,7 +429,13 @@ function focusFirstInput(root = document) {
     'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])',
   );
   if (field) {
-    requestAnimationFrame(() => field.focus());
+    requestAnimationFrame(() => {
+      try {
+        field.focus({ preventScroll: true });
+      } catch (e) {
+        field.focus();
+      }
+    });
   }
 }
 
@@ -465,11 +469,7 @@ function applyScreenShortcut(ev) {
       return;
     }
     if (route === "#/extrato") {
-      document.querySelector('#txn-form [name="date"]')?.focus();
-      return;
-    }
-    if (route === "#/orcamento") {
-      document.querySelector('#budget-form [name="category_id"]')?.focus();
+      document.querySelector('#entry-form [name="date"]')?.focus();
       return;
     }
     if (route === "#/config") {
@@ -536,6 +536,31 @@ document.addEventListener("keydown", (ev) => {
   applyScreenShortcut(ev);
 });
 
+// ---------- movimentação: etapas em abas ----------
+
+const MOVIMENTACAO_TABS = [
+  { key: "contas", href: "#/contas", label: "Conta", hint: "cadastre e veja saldos" },
+  { key: "extrato", href: "#/extrato", label: "Extrato", hint: "lance e categorize" },
+  { key: "importar", href: "#/importar", label: "Importar", hint: "traga do banco" },
+];
+
+function movimentacaoTabs(active) {
+  const items = MOVIMENTACAO_TABS.map((step, index) => {
+    const isActive = step.key === active;
+    return `
+      <a class="flow-tab ${isActive ? "active" : ""}" href="${step.href}"
+         ${isActive ? 'aria-current="page"' : ""}>
+        <span class="flow-step">${index + 1}</span>
+        <span class="flow-tab-text">${step.label}<small>${step.hint}</small></span>
+      </a>`;
+  }).join("");
+  return `
+    <nav class="flow-tabs" aria-label="Etapas de movimentação">
+      <span class="flow-title">Movimentação</span>
+      ${items}
+    </nav>`;
+}
+
 // ---------- vista: contas ----------
 
 async function viewAccounts() {
@@ -559,6 +584,7 @@ async function viewAccounts() {
     .join("");
 
   app.innerHTML = `
+    ${movimentacaoTabs("contas")}
     <h2>Contas</h2>
     <div class="table-wrap">
       <table class="grid">
@@ -633,6 +659,15 @@ function categorySelectHtml(selectedId, allowEmpty = true) {
     <option value="__new__">+ Nova categoria…</option>`;
 }
 
+function costCenterSelectHtml(selectedId, allowEmpty = true) {
+  return `
+    ${allowEmpty ? `<option value="" ${selectedId == null ? "selected" : ""}>— nenhum —</option>` : ""}
+    ${(cache.costCenters || []).map((c) =>
+      `<option value="${c.id}" ${c.id === selectedId ? "selected" : ""}>${esc(c.name)}</option>`
+    ).join("")}
+    <option value="__new__">+ Novo centro de custo…</option>`;
+}
+
 async function viewTransactions() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
   const accountId = Number(params.get("conta")) || 0;
@@ -646,13 +681,30 @@ async function viewTransactions() {
   if (filters.account_id) query.set("account_id", filters.account_id);
   if (filters.start) query.set("start", filters.start);
   if (filters.end) query.set("end", filters.end);
-  const txns = await api(`/api/transactions?${query}`);
+  const [txns, allTitles, reconciliation] = await Promise.all([
+    api(`/api/transactions?${query}`),
+    api("/api/titles").catch(() => []),
+    accountId ? api(`/api/accounts/${accountId}/reconciliation`) : Promise.resolve(null),
+  ]);
   const selectedTxnIds = new Set();
   const business = currentProfile()?.kind === "business";
   const today = todayISO();
-  const reconciliation = accountId
-    ? await api(`/api/accounts/${accountId}/reconciliation`)
-    : null;
+
+  const remainingOf = (title) =>
+    Math.max(0, title.amount - Math.max(0, title.paid_amount || 0));
+  const titleMovement = (title) =>
+    title.type === "receivable" ? remainingOf(title) : -remainingOf(title);
+  const titleById = new Map(allTitles.map((title) => [title.id, title]));
+  const openTitles = allTitles.filter((title) => {
+    if (title.status !== "open" && title.status !== "partial") return false;
+    if (remainingOf(title) <= 0) return false;
+    if (accountId && title.account_id != null && title.account_id !== accountId) {
+      return false;
+    }
+    if (filters.start && title.due_date < filters.start) return false;
+    if (filters.end && title.due_date > filters.end) return false;
+    return true;
+  });
 
   const catLabel = (t) => {
     if (t.transfer_account_id != null) {
@@ -673,7 +725,6 @@ async function viewTransactions() {
     return t.transfer_account_id != null ? 0 : t.amount;
   };
 
-  const columnCount = business ? 8 : 7;
   const dailyStats = new Map();
   for (const t of txns) {
     const current = dailyStats.get(t.date) || { movement: 0, count: 0 };
@@ -697,43 +748,121 @@ async function viewTransactions() {
     }
   }
 
-  const dayGroups = [];
+  const firstInstallment = {};
+  for (const item of allTitles) {
+    if (!item.recurrence_id) continue;
+    const current = firstInstallment[item.recurrence_id];
+    if (current === undefined || item.installment_no < current) {
+      firstInstallment[item.recurrence_id] = item.installment_no;
+    }
+  }
+
+  const txnRowHtml = (t) => {
+    const linked = t.title_id != null ? titleById.get(t.title_id) : null;
+    const linkedBadge = t.title_id != null
+      ? `<span class="badge title-link" title="Título baixado por esta transação">Título: ${esc(linked ? linked.description : `#${t.title_id}`)}</span>`
+      : "";
+    return `
+      <tr data-id="${t.id}">
+        <td class="cell-select"><input type="checkbox" data-action="select" value="${t.id}" ${selectedTxnIds.has(t.id) ? "checked" : ""}></td>
+        <td class="cell-date">${fmtDate(t.date)}${t.date > today ? ' <span class="badge future">futuro</span>' : ""}</td>
+        <td class="cell-desc">${esc(t.description)} ${linkedBadge}</td>
+        <td class="cell-account">${esc(accountName(t.account_id))}</td>
+        <td class="cell-cat">${catLabel(t)}</td>
+        ${business ? `<td class="cell-doc">${t.doc_issued ? "sim" : "—"}</td>` : ""}
+        <td class="num cell-amount ${t.amount < 0 ? "neg" : "pos"}">${fmtMinor(t.amount)}</td>
+        <td class="cell-recon">${t.title_id != null
+          ? '<span class="badge">título</span>'
+          : `<input type="checkbox" data-action="reconcile" ${t.reconciled ? "checked" : ""}>`}</td>
+        <td class="cell-actions">
+          <button class="btn-link" data-action="edit">Editar</button>
+          ${t.title_id != null
+            ? '<button class="btn-link" data-action="unsettle">Desvincular</button>'
+            : '<button class="btn-link" data-action="link-title">Baixar título</button>'}
+          <button class="btn-link danger" data-action="delete">Excluir</button>
+        </td>
+      </tr>`;
+  };
+
+  const titleRowHtml = (title) => {
+    const direction = title.type === "receivable" ? "pos" : "neg";
+    const kind = title.type === "receivable" ? "A receber" : "A pagar";
+    const recurrence = title.recurrence_id
+      ? `<span class="badge" title="${esc(recurrenceTitle(title))}">${esc(recurrenceLabel(title))}</span>`
+      : "";
+    const partial = title.status === "partial"
+      ? ` <span class="muted">(${fmtMinor(title.paid_amount)} de ${fmtMinor(title.amount)})</span>`
+      : "";
+    const seriesAction = title.recurrence_id
+      && title.installment_no === firstInstallment[title.recurrence_id]
+      ? '<button class="btn-link danger" data-title-action="delete-series">Excluir série</button>'
+      : "";
+    return `
+      <tr class="title-row" data-title-id="${title.id}" data-state="${esc(title.status)}">
+        <td class="cell-select"></td>
+        <td class="cell-date">${fmtDate(title.due_date)} <span class="badge future">previsto</span></td>
+        <td class="cell-desc"><span class="title-kind ${direction}">${kind}</span> ${esc(title.description)} ${recurrence}${partial}</td>
+        <td class="cell-account">${title.account_id != null ? esc(accountName(title.account_id)) : "—"}</td>
+        <td class="cell-cat">${title.category_id != null
+          ? esc(categoryName(title.category_id))
+          : '<span class="uncategorized">— sem categoria</span>'}</td>
+        ${business ? '<td class="cell-doc">—</td>' : ""}
+        <td class="num cell-amount ${direction}">${fmtMinor(titleMovement(title))}</td>
+        <td class="cell-recon"><span class="badge">a conciliar</span></td>
+        <td class="cell-actions">
+          <button class="btn-link" data-title-action="pay">${title.type === "receivable" ? "Receber" : "Pagar"}</button>
+          <button class="btn-link" data-title-action="edit">Editar</button>
+          ${seriesAction}
+          <button class="btn-link danger" data-title-action="delete">Excluir</button>
+        </td>
+      </tr>`;
+  };
+
   const groupedByDate = new Map();
   for (const t of txns) {
     if (!groupedByDate.has(t.date)) groupedByDate.set(t.date, []);
     groupedByDate.get(t.date).push(t);
   }
+  const titlesByDate = new Map();
+  for (const title of openTitles) {
+    if (!titlesByDate.has(title.due_date)) titlesByDate.set(title.due_date, []);
+    titlesByDate.get(title.due_date).push(title);
+  }
 
-  for (const [dateKey, dayTxns] of [...groupedByDate.entries()].sort((a, b) => b[0].localeCompare(a[0]))) {
+  const dayGroups = [];
+  const dateKeys = Array.from(new Set([
+    ...groupedByDate.keys(),
+    ...titlesByDate.keys(),
+  ])).sort((a, b) => b.localeCompare(a));
+
+  for (const dateKey of dateKeys) {
+    const dayTxns = groupedByDate.get(dateKey) || [];
+    const dayTitles = titlesByDate.get(dateKey) || [];
     const stats = dailyStats.get(dateKey) || { movement: 0, count: 0 };
     const dayBalance = dailyClosing.get(dateKey);
-    const dayClass = (dayBalance ?? stats.movement) < 0 ? "neg" : (dayBalance ?? stats.movement) > 0 ? "pos" : "muted";
-    const dayLabel = accountId
-      ? `Saldo do dia: <b>${fmtMinor(dayBalance ?? 0)}</b>`
-      : `Movimento do dia: <b>${fmtMinor(stats.movement)}</b>`;
+    const titleSum = dayTitles.reduce((sum, title) => sum + titleMovement(title), 0);
+    const hasTxns = dayTxns.length > 0;
+    const dayValue = hasTxns ? (dayBalance ?? stats.movement) : titleSum;
+    const dayClass = dayValue < 0 ? "neg" : dayValue > 0 ? "pos" : "muted";
+    const dayLabel = hasTxns
+      ? (accountId
+        ? `Saldo do dia: <b>${fmtMinor(dayBalance ?? 0)}</b>`
+        : `Movimento do dia: <b>${fmtMinor(stats.movement)}</b>`)
+      : `Previsão do dia: <b>${fmtMinor(titleSum)}</b>`;
+    const countLabel = [
+      stats.count ? `${stats.count} lançamento(s)` : "",
+      dayTitles.length ? `${dayTitles.length} previsto(s)` : "",
+    ].filter(Boolean).join(" · ");
 
-    const dayRows = dayTxns.map((t) => `
-      <tr data-id="${t.id}">
-        <td class="cell-select"><input type="checkbox" data-action="select" value="${t.id}" ${selectedTxnIds.has(t.id) ? "checked" : ""}></td>
-        <td class="cell-date">${fmtDate(t.date)}${t.date > today ? ' <span class="badge future">futuro</span>' : ""}</td>
-        <td class="cell-desc">${esc(t.description)}</td>
-        <td class="cell-account">${esc(accountName(t.account_id))}</td>
-        <td class="cell-cat">${catLabel(t)}</td>
-        ${business ? `<td class="cell-doc">${t.doc_issued ? "sim" : "—"}</td>` : ""}
-        <td class="num cell-amount ${t.amount < 0 ? "neg" : "pos"}">${fmtMinor(t.amount)}</td>
-        <td class="cell-recon"><input type="checkbox" data-action="reconcile" ${t.reconciled ? "checked" : ""}></td>
-        <td class="cell-actions">
-          <button class="btn-link" data-action="edit">Editar</button>
-          <button class="btn-link danger" data-action="delete">Excluir</button>
-        </td>
-      </tr>`).join("");
+    const dayRows = dayTxns.map(txnRowHtml).join("")
+      + dayTitles.map(titleRowHtml).join("");
 
     dayGroups.push(`
       <div class="txn-day-card">
         <div class="txn-day-card-header">
           <span class="txn-day-date">${fmtDate(dateKey)}</span>
           <span class="txn-day-total ${dayClass}">${dayLabel}</span>
-          <span class="txn-day-count">${stats.count} lançamento(s)</span>
+          <span class="txn-day-count">${countLabel}</span>
         </div>
         <table class="grid txn-table">
           <thead><tr>
@@ -793,8 +922,15 @@ async function viewTransactions() {
   const finalBalance = accountId
     ? (reconciliation?.balance || 0)
     : cache.accounts.reduce((sum, a) => sum + (a.balance || 0), 0);
+  const payableTotal = openTitles
+    .filter((title) => title.type !== "receivable")
+    .reduce((sum, title) => sum + remainingOf(title), 0);
+  const receivableTotal = openTitles
+    .filter((title) => title.type === "receivable")
+    .reduce((sum, title) => sum + remainingOf(title), 0);
 
   app.innerHTML = `
+    ${movimentacaoTabs("extrato")}
     <h2>Extrato</h2>
     <form id="filter-form" class="form-row form-flex">
       <label>Conta
@@ -819,18 +955,67 @@ async function viewTransactions() {
         </span>
         ${futureTxns.length ? `<span class="txn-future">Lançamentos futuros:
           <b>${fmtMinor(futureTotal)}</b> (${futureTxns.length})</span>` : ""}
+        ${openTitles.length ? `<span class="txn-titles-open">Previstos em aberto:
+          a pagar <b class="neg">${fmtMinor(-payableTotal)}</b> ·
+          a receber <b class="pos">${fmtMinor(receivableTotal)}</b>
+          (${openTitles.length})</span>` : ""}
       </div>
-      <form id="txn-form" class="form-row form-flex txn-form-new">
-        <label title="Data do lançamento">Data <input type="date" name="date" value="${todayISO()}" required></label>
-        <label title="Descrição livre (opcional)">Descrição <input name="description" maxlength="240" list="txn-description-options"></label>
-        <label title="Conta de origem/destino">Conta <select name="account_id" required>${selectOptions(cache.accounts, accountId)}</select></label>
+      <form id="entry-form" class="form-row form-flex txn-form-new">
+        <label title="Movimentação do extrato ou título a pagar/receber">Lançamento
+          <select name="entry_kind">
+            <option value="transaction">Movimentação</option>
+            <option value="payable">Título a pagar</option>
+            <option value="receivable">Título a receber</option>
+          </select>
+        </label>
+        <label id="entry-date-label" title="Data do lançamento"><span data-label-text>Data</span>
+          <input type="date" name="date" value="${todayISO()}" required>
+        </label>
+        <label title="Descrição livre do lançamento ou título">Descrição <input name="description" maxlength="240" list="entry-description-options"></label>
+        <label id="entry-account-label" title="Conta de origem/destino"><span data-label-text>Conta</span>
+          <select name="account_id" required>
+            <option value="">— sem conta —</option>
+            ${selectOptions(cache.accounts, accountId || (cache.accounts[0] && cache.accounts[0].id))}
+          </select>
+        </label>
         <label title="Categoria da despesa/receita (vazio = pendente de categorização)">Categoria <select name="category_id">${categorySelectHtml(null)}</select></label>
-        <label title="Centro de custo para relatórios">Centro de custo <select name="cost_center_id">${selectOptions(cache.costCenters || [])}</select></label>
-        <label title="Negativo para saída, positivo para entrada">Valor (saída com "-") <input name="amount" placeholder="-50,00" class="num" required></label>
-        ${business ? '<label class="check" title="Documento fiscal emitido (venda para PJ)"><input type="checkbox" name="doc_issued"> NF emitida</label>' : ""}
+        <label title="Centro de custo para relatórios">Centro de custo
+          <select name="cost_center_id">${costCenterSelectHtml(null)}</select>
+        </label>
+        <label id="entry-amount-label" title="Movimentação: negativo para saída; título: valor positivo"><span data-label-text>Valor (saída com "-")</span>
+          <input name="amount" placeholder="-50,00" class="num" required>
+        </label>
+        <label data-title-only hidden>Recorrência
+          <select name="recurrence_kind">
+            <option value="">Não repetir</option>
+            <option value="consortium">Consórcio</option>
+            <option value="financing">Financiamento</option>
+            <option value="subscription">Assinatura / mensalidade</option>
+            <option value="rent">Aluguel</option>
+            <option value="other">Outro pagamento recorrente</option>
+          </select>
+        </label>
+        <label data-title-only hidden id="entry-recurrence-interval-label">Repetir a cada
+          <select name="recurrence_interval">
+            <option value="monthly">Mês</option>
+            <option value="weekly">Semana</option>
+            <option value="biweekly">Quinzena</option>
+            <option value="bimonthly">Bimestre</option>
+            <option value="quarterly">Trimestre</option>
+            <option value="semiannual">Semestre</option>
+            <option value="annual">Ano</option>
+          </select>
+        </label>
+        <label data-title-only hidden id="entry-recurrence-count-label">Número de parcelas
+          <input type="number" name="installments" min="2" max="600" value="12">
+        </label>
+        ${business ? '<label class="check" data-txn-only title="Documento fiscal emitido (venda para PJ)"><input type="checkbox" name="doc_issued"> NF emitida</label>' : ""}
+        <p class="title-recurrence-hint section-caption" id="entry-recurrence-hint" data-title-only hidden>
+          Ex.: consórcio em 120 parcelas mensais. Cada parcela vira um título com seu próprio vencimento.
+        </p>
         <button type="submit">Lançar</button>
       </form>
-      <datalist id="txn-description-options"></datalist>
+      <datalist id="entry-description-options"></datalist>
     </div>`;
 
   document.getElementById("filter-form").addEventListener("submit", (ev) => {
@@ -944,73 +1129,199 @@ async function viewTransactions() {
     });
   }
 
-  wireCategorySelect(document.getElementById("txn-form").category_id);
+  const entryForm = document.getElementById("entry-form");
+  const entryKind = entryForm.querySelector('[name="entry_kind"]');
+  const entryDateLabel = document.getElementById("entry-date-label");
+  const entryAccountLabel = document.getElementById("entry-account-label");
+  const entryAccount = entryForm.querySelector('[name="account_id"]');
+  const entryDesc = entryForm.querySelector('[name="description"]');
+  const recurrenceKind = entryForm.querySelector('[name="recurrence_kind"]');
+  const recurrenceIntervalLabel = document.getElementById("entry-recurrence-interval-label");
+  const recurrenceCountLabel = document.getElementById("entry-recurrence-count-label");
+  const recurrenceHint = document.getElementById("entry-recurrence-hint");
+  const entrySubmit = entryForm.querySelector('button[type="submit"]');
+  const DRAFT_KEY = "money99:txn-draft";
+  let editingTitleId = null;
 
-  focusFirstInput(document.getElementById("txn-form"));
+  const isTitleMode = () => entryKind.value !== "transaction";
 
-  document.getElementById("txn-form").addEventListener("submit", async (ev) => {
+  const syncRecurrenceFields = () => {
+    const active = isTitleMode() && !!recurrenceKind.value && editingTitleId === null;
+    recurrenceIntervalLabel.hidden = !active;
+    recurrenceCountLabel.hidden = !active;
+    recurrenceHint.hidden = !active;
+  };
+
+  const syncEntryMode = () => {
+    const titleMode = isTitleMode();
+    entryDateLabel.querySelector("[data-label-text]").textContent = titleMode ? "Vencimento" : "Data";
+    entryDateLabel.title = titleMode ? "Vencimento do título" : "Data do lançamento";
+    entryAccountLabel.querySelector("[data-label-text]").textContent = titleMode ? "Conta (opcional)" : "Conta";
+    entryAccountLabel.title = titleMode
+      ? "Conta padrão do título (opcional)"
+      : "Conta de origem/destino";
+    entryForm.querySelector("#entry-amount-label [data-label-text]").textContent = titleMode
+      ? "Valor"
+      : 'Valor (saída com "-")';
+    entryForm.querySelector('[name="amount"]').placeholder = titleMode ? "0,00" : "-50,00";
+    entryAccount.required = !titleMode;
+    entryDesc.required = titleMode;
+    entryForm.querySelectorAll("[data-title-only]").forEach((el) => { el.hidden = !titleMode; });
+    entryForm.querySelectorAll("[data-txn-only]").forEach((el) => { el.hidden = titleMode; });
+    if (!titleMode) {
+      editingTitleId = null;
+      recurrenceKind.value = "";
+    }
+    syncRecurrenceFields();
+    const label = editingTitleId !== null ? "Salvar alterações" : titleMode ? "Salvar título" : "Lançar";
+    entrySubmit.textContent = label;
+    entrySubmit.dataset.defaultLabel = label;
+  };
+
+  const startTitleEdit = (title) => {
+    if (!title) return;
+    editingTitleId = title.id;
+    entryKind.value = title.type;
+    entryDesc.value = title.description || "";
+    entryForm.category_id.value = title.category_id ? String(title.category_id) : "";
+    entryForm.cost_center_id.value = title.cost_center_id ? String(title.cost_center_id) : "";
+    entryForm.date.value = title.due_date || "";
+    entryForm.amount.value = fmtMinor(title.amount);
+    entryAccount.value = title.account_id ? String(title.account_id) : "";
+    recurrenceKind.value = "";
+    syncEntryMode();
+    entryForm.scrollIntoView({ behavior: "smooth", block: "center" });
+    entryDesc.focus();
+  };
+
+  wireCategorySelect(entryForm.querySelector('[name="category_id"]'));
+  wireCostCenterSelect(entryForm.querySelector('[name="cost_center_id"]'));
+  wireDescriptionAutocomplete(entryDesc, "entry-description-options");
+  focusFirstInput(entryForm);
+
+  entryKind.addEventListener("change", syncEntryMode);
+  recurrenceKind.addEventListener("change", syncRecurrenceFields);
+  syncEntryMode();
+
+  entryForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const form = ev.target;
-    const amount = parseBRL(form.amount.value);
+    const amount = parseBRL(entryForm.amount.value);
+
+    if (isTitleMode()) {
+      if (!entryDesc.value.trim()) { toast("Informe a descrição do título", true); return; }
+      if (amount === null || amount <= 0) { toast("Valor inválido", true); return; }
+      const payload = {
+        type: entryKind.value,
+        description: entryForm.description.value,
+        category_id: entryForm.category_id.value ? Number(entryForm.category_id.value) : null,
+        cost_center_id: entryForm.cost_center_id.value ? Number(entryForm.cost_center_id.value) : null,
+        due_date: entryForm.date.value,
+        amount,
+        account_id: entryAccount.value ? Number(entryAccount.value) : null,
+      };
+      if (editingTitleId !== null) {
+        try {
+          await api(`/api/titles/${editingTitleId}`, {
+            method: "PUT",
+            body: JSON.stringify(payload),
+          });
+          await navigate();
+          toast("Título atualizado!");
+        } catch (err) { toast(err.message, true); }
+        return;
+      }
+      const kind = recurrenceKind.value;
+      try {
+        if (kind) {
+          const installments = Number(entryForm.installments.value);
+          if (!Number.isInteger(installments) || installments < 2) {
+            toast("Informe pelo menos 2 parcelas", true);
+            return;
+          }
+          await api("/api/titles/series", {
+            method: "POST",
+            body: JSON.stringify({
+              ...payload,
+              recurrence_kind: kind,
+              interval: entryForm.recurrence_interval.value,
+              installments,
+            }),
+          });
+          await navigate();
+          toast(`${installments} parcelas criadas!`);
+        } else {
+          await api("/api/titles", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          await navigate();
+          toast("Título salvo!");
+        }
+      } catch (err) { toast(err.message, true); }
+      return;
+    }
+
     if (amount === null) { toast("Valor inválido", true); return; }
-    setSubmitState(form, true, "Lançando");
+    setSubmitState(entryForm, true, "Lançando");
     try {
       await api("/api/transactions", {
         method: "POST",
         body: JSON.stringify({
-          date: form.date.value,
-          description: form.description.value,
-          account_id: Number(form.account_id.value),
-          category_id: form.category_id.value ? Number(form.category_id.value) : null,
-          cost_center_id: form.cost_center_id.value ? Number(form.cost_center_id.value) : null,
+          date: entryForm.date.value,
+          description: entryForm.description.value,
+          account_id: Number(entryAccount.value),
+          category_id: entryForm.category_id.value ? Number(entryForm.category_id.value) : null,
+          cost_center_id: entryForm.cost_center_id.value ? Number(entryForm.cost_center_id.value) : null,
           amount,
-          doc_issued: business ? form.doc_issued.checked : false,
+          doc_issued: business ? entryForm.doc_issued.checked : false,
         }),
       });
       await refreshCache();
       navigate();
-      try { localStorage.removeItem("money99:txn-draft"); } catch (e) {}
+      try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
       toast("Lançado!");
     } catch (err) {
       toast(err.message, true);
     } finally {
-      setSubmitState(form, false, "Lançando");
-      focusFirstInput(document.getElementById("txn-form"));
+      setSubmitState(entryForm, false, "Lançando");
+      focusFirstInput(entryForm);
     }
   });
 
-  // Autosave de rascunho do lançamento
-  const form = document.getElementById("txn-form");
-  const DRAFT_KEY = "money99:txn-draft";
+  // Autosave de rascunho do lançamento (títulos não entram no rascunho)
   const saveDraft = () => {
+    if (isTitleMode()) return;
     try {
       localStorage.setItem(DRAFT_KEY, JSON.stringify({
-        date: form.date.value,
-        description: form.description.value,
-        account_id: form.account_id.value,
-        category_id: form.category_id.value,
-        cost_center_id: form.cost_center_id.value,
-        amount: form.amount.value,
-        doc_issued: business && form.doc_issued ? form.doc_issued.checked : false,
+        entry_kind: entryKind.value,
+        date: entryForm.date.value,
+        description: entryForm.description.value,
+        account_id: entryAccount.value,
+        category_id: entryForm.category_id.value,
+        cost_center_id: entryForm.cost_center_id.value,
+        amount: entryForm.amount.value,
+        doc_issued: business && entryForm.doc_issued ? entryForm.doc_issued.checked : false,
       }));
     } catch (e) {}
   };
-  form.addEventListener("input", saveDraft);
+  entryForm.addEventListener("input", saveDraft);
+  entryForm.addEventListener("change", saveDraft);
 
   // Auto-vinculo de categoria/centro de custo pela descricao
-  const descInput = form.querySelector('[name="description"]');
-  wireDescriptionAutocomplete(descInput, "txn-description-options");
-  if (descInput) {
+  if (entryDesc) {
     let suggestTimer = null;
-    descInput.addEventListener("input", () => {
+    entryDesc.addEventListener("input", () => {
       clearTimeout(suggestTimer);
       suggestTimer = setTimeout(async () => {
-        const desc = descInput.value.trim();
+        const desc = entryDesc.value.trim();
         if (!desc) return;
-        const catSel = form.querySelector('[name="category_id"]');
-        const ccSel = form.querySelector('[name="cost_center_id"]');
+        const catSel = entryForm.querySelector('[name="category_id"]');
+        const ccSel = entryForm.querySelector('[name="cost_center_id"]');
+        const url = isTitleMode()
+          ? `/api/titles/suggest-link?description=${encodeURIComponent(desc)}`
+          : `/api/transactions/suggest-link?description=${encodeURIComponent(desc)}`;
         try {
-          const res = await api(`/api/transactions/suggest-link?description=${encodeURIComponent(desc)}`);
+          const res = await api(url);
           if (res && res.category_id && catSel && !catSel.value) {
             catSel.value = res.category_id;
             catSel.title = "Preenchido automaticamente pelo histórico";
@@ -1027,15 +1338,19 @@ async function viewTransactions() {
     const raw = localStorage.getItem(DRAFT_KEY);
     if (raw) {
       const d = JSON.parse(raw);
-      if (d.date) form.date.value = d.date;
-      if (d.description) form.description.value = d.description;
-      if (d.account_id) form.account_id.value = d.account_id;
+      if (d.entry_kind === "payable" || d.entry_kind === "receivable") {
+        entryKind.value = d.entry_kind;
+        syncEntryMode();
+      }
+      if (d.date) entryForm.date.value = d.date;
+      if (d.description) entryForm.description.value = d.description;
+      if (d.account_id !== undefined) entryAccount.value = d.account_id;
       if (d.category_id !== undefined && d.category_id !== null && d.category_id !== "")
-        form.category_id.value = d.category_id;
+        entryForm.category_id.value = d.category_id;
       if (d.cost_center_id !== undefined && d.cost_center_id !== null && d.cost_center_id !== "")
-        form.cost_center_id.value = d.cost_center_id;
-      if (d.amount) form.amount.value = d.amount;
-      if (business && form.doc_issued && d.doc_issued) form.doc_issued.checked = !!d.doc_issued;
+        entryForm.cost_center_id.value = d.cost_center_id;
+      if (d.amount) entryForm.amount.value = d.amount;
+      if (business && entryForm.doc_issued && d.doc_issued) entryForm.doc_issued.checked = !!d.doc_issued;
     }
   } catch (e) {}
 
@@ -1163,24 +1478,101 @@ async function viewTransactions() {
 
   app.querySelectorAll("tr[data-id]").forEach((tr) => {
     const id = Number(tr.dataset.id);
+    const txn = txns.find((t) => t.id === id);
     tr.querySelector('[data-action="edit"]').addEventListener("click", () => {
-      startInlineEdit(tr, txns.find((t) => t.id === id));
+      startInlineEdit(tr, txn);
     });
     tr.querySelector('[data-action="delete"]').addEventListener("click", () => {
       startInlineTxnDelete(tr, id);
     });
-    tr.querySelector('[data-action="reconcile"]').addEventListener("change", async (ev) => {
-      try {
-        await api(`/api/transactions/${id}/reconcile`, {
-          method: "POST",
-          body: JSON.stringify({ reconciled: ev.target.checked }),
-        });
-        toast("Conciliação atualizada");
-      } catch (err) {
-        ev.target.checked = !ev.target.checked;
-        toast(err.message, true);
-      }
-    });
+    const reconcileBox = tr.querySelector('[data-action="reconcile"]');
+    if (reconcileBox) {
+      reconcileBox.addEventListener("change", async (ev) => {
+        try {
+          await api(`/api/transactions/${id}/reconcile`, {
+            method: "POST",
+            body: JSON.stringify({ reconciled: ev.target.checked }),
+          });
+          toast("Conciliação atualizada");
+        } catch (err) {
+          ev.target.checked = !ev.target.checked;
+          toast(err.message, true);
+        }
+      });
+    }
+    const linkBtn = tr.querySelector('[data-action="link-title"]');
+    if (linkBtn) {
+      linkBtn.addEventListener("click", () => {
+        startInlineTitleLink(tr, txn);
+      });
+    }
+    const unsettleBtn = tr.querySelector('[data-action="unsettle"]');
+    if (unsettleBtn) {
+      unsettleBtn.addEventListener("click", async () => {
+        if (!confirmAction("Desvincular esta transação do título? O título voltará a ficar em aberto.")) {
+          return;
+        }
+        try {
+          await api(`/api/transactions/${id}/unsettle`, { method: "POST" });
+          await navigate();
+          toast("Título reaberto.");
+        } catch (err) { toast(err.message, true); }
+      });
+    }
+  });
+
+  app.querySelectorAll("tr[data-title-id]").forEach((tr) => {
+    const id = Number(tr.dataset.titleId);
+    const title = allTitles.find((t) => t.id === id);
+    if (!title) return;
+    const payBtn = tr.querySelector('[data-title-action="pay"]');
+    if (payBtn) {
+      payBtn.addEventListener("click", async () => {
+        const remaining = remainingOf(title);
+        const isReceivable = title.type === "receivable";
+        const input = window.prompt(
+          isReceivable ? "Valor a receber (centavos):" : "Valor a pagar (centavos):",
+          String(remaining)
+        );
+        if (input === null) return;
+        const amount = parseBRL(input);
+        if (amount === null || amount <= 0) { toast("Valor inválido", true); return; }
+        try {
+          await api(`/api/titles/${id}/pay`, {
+            method: "POST",
+            body: JSON.stringify({ paid_date: todayISO(), amount }),
+          });
+          await navigate();
+          toast(isReceivable ? "Recebimento registrado!" : "Pagamento registrado!");
+        } catch (err) { toast(err.message, true); }
+      });
+    }
+    const editBtn = tr.querySelector('[data-title-action="edit"]');
+    if (editBtn) {
+      editBtn.addEventListener("click", () => startTitleEdit(title));
+    }
+    const seriesBtn = tr.querySelector('[data-title-action="delete-series"]');
+    if (seriesBtn) {
+      seriesBtn.addEventListener("click", async () => {
+        if (!window.confirm("Excluir as parcelas em aberto desta série? As parcelas já pagas ou parciais serão mantidas.")) return;
+        try {
+          const res = await api(`/api/titles/series/${encodeURIComponent(title.recurrence_id)}`, { method: "DELETE" });
+          await navigate();
+          toast(`${res.deleted} parcela(s) excluída(s)` + (res.kept ? `; ${res.kept} mantida(s)` : ""));
+        } catch (err) { toast(err.message, true); }
+      });
+    }
+    const deleteBtn = tr.querySelector('[data-title-action="delete"]');
+    if (deleteBtn) {
+      deleteBtn.addEventListener("click", async () => {
+        if (!window.confirm("Excluir título?")) return;
+        try {
+          await api(`/api/titles/${id}`, { method: "DELETE" });
+          await navigate();
+          toast("Título excluído");
+        } catch (err) { toast(err.message, true); }
+      });
+    }
   });
 }
 
@@ -1212,7 +1604,7 @@ function startInlineTxnDelete(tr, id) {
       await refreshCache();
       await navigate();
       window.scrollTo(0, scrollY);
-      const undo = txn
+      const undo = txn && !txn.title_id
         ? () => {
             api("/api/transactions", {
               method: "POST",
@@ -1244,6 +1636,55 @@ function startInlineTxnDelete(tr, id) {
   });
 }
 
+function startInlineTitleLink(tr, txn) {
+  if (!txn) return;
+  const business = currentProfile()?.kind === "business";
+  const params = new URLSearchParams({
+    amount: String(txn.amount),
+    date: txn.date,
+  });
+  if (txn.account_id != null) params.set("account_id", String(txn.account_id));
+  api(`/api/titles/candidates?${params}`)
+    .then((candidates) => {
+      if (!candidates.length) {
+        toast("Nenhum título em aberto compatível com esta transação.", true);
+        return;
+      }
+      const options = candidates.map((title) => {
+        const direction = title.type === "receivable" ? "A receber" : "A pagar";
+        return `<option value="${title.id}">${esc(fmtDate(title.due_date))} · ${esc(title.description)} · ${direction} · restante ${fmtMinor(title.remaining)}</option>`;
+      }).join("");
+      tr.classList.add("editing");
+      tr.innerHTML = `
+        <td colspan="${business ? 8 : 7}">
+          <div class="title-link-inline">
+            <span>Baixar título com esta transação:</span>
+            <select data-field="title_id">${options}</select>
+            <button class="btn-link" data-action="confirm">Confirmar baixa</button>
+            <button class="btn-link" data-action="cancel">Cancelar</button>
+          </div>
+        </td>`;
+      tr.querySelector('[data-action="cancel"]').addEventListener("click", () => {
+        const scrollY = window.scrollY;
+        navigate().then(() => window.scrollTo(0, scrollY));
+      });
+      tr.querySelector('[data-action="confirm"]').addEventListener("click", async () => {
+        const titleId = Number(tr.querySelector('[data-field="title_id"]').value);
+        if (!titleId) return;
+        try {
+          await api(`/api/transactions/${txn.id}/settle`, {
+            method: "POST",
+            body: JSON.stringify({ title_id: titleId }),
+          });
+          await refreshCache();
+          await navigate();
+          toast("Título baixado com a transação.");
+        } catch (err) { toast(err.message, true); }
+      });
+    })
+    .catch((err) => toast(err.message, true));
+}
+
 function startInlineEdit(tr, txn) {
   if (!txn) {
     navigate();
@@ -1254,7 +1695,7 @@ function startInlineEdit(tr, txn) {
   tr.classList.add("editing");
   tr.innerHTML = `
     <td class="cell-date"><input type="date" data-field="date" value="${esc(txn.date)}"></td>
-    <td class="cell-desc"><input data-field="description" maxlength="240" list="txn-description-options" value="${esc(txn.description)}"></td>
+    <td class="cell-desc"><input data-field="description" maxlength="240" list="entry-description-options" value="${esc(txn.description)}"></td>
     <td class="cell-account">
       <select data-field="account_id">${selectOptions(cache.accounts, txn.account_id)}</select>
     </td>
@@ -1274,7 +1715,7 @@ function startInlineEdit(tr, txn) {
   const catSelect = tr.querySelector('[data-field="category_id"]');
   wireDescriptionAutocomplete(
     tr.querySelector('[data-field="description"]'),
-    "txn-description-options"
+    "entry-description-options"
   );
   focusFirstInput(tr);
   if (catSelect) wireCategorySelect(catSelect);
@@ -1444,218 +1885,46 @@ function wireCategorySelect(select) {
   });
 }
 
-// ---------- vista: orçamento ----------
-
-async function viewBudget() {
-  const params = new URLSearchParams(location.hash.split("?")[1] || "");
-  const now = new Date();
-  const year = Number(params.get("ano")) || now.getFullYear();
-  const month = Number(params.get("mes")) || now.getMonth() + 1;
-
-  const rows = await api(`/api/budgets?year=${year}&month=${month}`);
-  const alerts = await api(`/api/budgets/alerts?year=${year}&month=${month}`).catch(() => ({ monthly: [], annual: [] }));
-  const annualRows = await api(`/api/budgets?year=${year}`).catch(() => []);
-  const accountRows = await api(`/api/budgets/accounts?year=${year}&month=${month}`).catch(() => []);
-  const netWorth = await api("/api/reports/net-worth").catch(() => ({ total: 0 }));
-  const forecast = await api("/api/reports/forecast?months=6").catch(() => []);
-  const expenseCats = cache.categories.filter((c) => c.kind === "expense");
-
-  const monthNames = ["jan", "fev", "mar", "abr", "mai", "jun",
-    "jul", "ago", "set", "out", "nov", "dez"];
-
-  const monthlyAlertIds = new Set((alerts.monthly || []).map((a) => a.category_id));
-  const body = rows.map((r) => {
-    const pct = r.planned > 0 ? Math.min(100, Math.trunc((r.actual * 100) / r.planned)) : 0;
-    const over = r.planned > 0 && r.actual > r.planned;
-    const status = monthlyAlertIds.has(r.category_id) ? "Estouro mensal" : (pct >= 80 ? "Atenção" : "OK");
-    return `
-      <tr data-cat="${r.category_id}">
-        <td>${esc(r.category)}</td>
-        <td class="num">${fmtMinor(r.annual_planned || 0)}</td>
-        <td class="num">${fmtMinor(r.planned)}</td>
-        <td class="num">${fmtMinor(r.actual)}</td>
-        <td class="num ${r.remaining < 0 ? "neg" : "pos"}">${fmtMinor(r.remaining)}</td>
-        <td class="bar-cell">
-          <div class="bar"><div class="bar-fill ${over ? "over" : ""}" style="width:${pct}%"></div></div>
-          <span class="muted">${esc(status)}</span>
-        </td>
-        <td class="cell-actions">
-          <button class="btn-link" data-action="edit">Editar</button>
-        </td>
-      </tr>`;
-  }).join("");
-
-  app.innerHTML = `
-    <h2>Orçamento — ${monthNames[month - 1]}/${year}</h2>
-    <form id="budget-nav" class="form-row form-flex">
-      <label>Ano <input type="number" name="year" value="${year}" min="2000" max="2200"></label>
-      <label>Mês
-        <select name="month">
-          ${monthNames
-            .map((m, i) => `<option value="${i + 1}" ${i + 1 === month ? "selected" : ""}>${m}</option>`)
-            .join("")}
-        </select>
-      </label>
-      <button type="submit">Ver</button>
-    </form>
-    <div class="table-wrap">
-      <table class="grid">
-        <thead><tr><th>Categoria</th><th class="num">Anual</th><th class="num">Mensal</th><th class="num">Realizado</th>
-          <th class="num">Saldo</th><th></th><th></th></tr></thead>
-        <tbody>${body || '<tr><td colspan="7" class="placeholder">Sem orçamento ou gastos neste mês.</td></tr>'}</tbody>
-      </table>
-    </div>
-    <h3>Definir orçamento anual</h3>
-    <form id="budget-form" class="form-row form-flex">
-      <label>Categoria <select name="category_id">${selectOptions(expenseCats)}</select></label>
-      <label>Valor anual <input name="annual_planned" value="0,00" class="num"></label>
-      <button type="submit">Salvar</button>
-    </form>
-    <h3>Visão anual por categoria</h3>
-    <div id="annual-budget"></div>`;
-
-  const annualBody = annualRows.map((r) => `
-    <tr>
-      <td>${esc(r.category)}</td>
-      <td class="num">${fmtMinor(r.annual_planned)}</td>
-      <td class="num">${fmtMinor(r.annual_actual)}</td>
-      <td class="num ${r.annual_remaining < 0 ? "neg" : "pos"}">${fmtMinor(r.annual_remaining)}</td>
-    </tr>`).join("");
-  const annualContainer = document.getElementById("annual-budget");
-  if (annualContainer) {
-    annualContainer.innerHTML = `
-      <div class="table-wrap">
-        <table class="grid">
-          <thead><tr><th>Categoria</th><th class="num">Planejado</th><th class="num">Realizado</th>
-            <th class="num">Saldo</th></tr></thead>
-          <tbody>${annualBody || '<tr><td colspan="4" class="placeholder">Sem orçamento anual.</td></tr>'}</tbody>
-        </table>
+// Ao escolher "+ Novo centro de custo…", cria inline sem popup.
+function wireCostCenterSelect(select) {
+  if (!select) return;
+  select.addEventListener("change", async () => {
+    if (select.value !== "__new__") return;
+    const tr = select.closest("tr");
+    if (tr && tr.classList.contains("cost-center-inline")) return;
+    const container = document.createElement("div");
+    container.className = "category-inline cost-center-inline";
+    container.innerHTML = `
+      <div class="form-row form-flex category-inline-row">
+        <label>Novo centro de custo <input name="cc-name" maxlength="120"></label>
+        <button type="button" data-action="save">Criar</button>
+        <button type="button" data-action="cancel" class="btn-link">Cancelar</button>
       </div>`;
-  }
-  const accountBody = accountRows.map((r) => `
-    <tr>
-      <td>${esc(r.account)}</td>
-      <td class="num">${fmtMinor(r.actual)}</td>
-    </tr>`).join("");
-  const accountContainer = document.createElement("div");
-  accountContainer.innerHTML = `
-    <h3>Gastos por conta (mês)</h3>
-    <div class="table-wrap">
-      <table class="grid">
-        <thead><tr><th>Conta</th><th class="num">Realizado</th></tr></thead>
-        <tbody>${accountBody || '<tr><td colspan="2" class="placeholder">Sem gastos no período — categorize lançamentos para aparecer aqui.</td></tr>'}</tbody>
-      </table>
-    </div>`;
-  const annualContainerEl = document.getElementById("annual-budget");
-  if (annualContainerEl && annualContainerEl.parentNode) {
-    annualContainerEl.parentNode.insertBefore(accountContainer, annualContainerEl);
-  }
-
-  // Painel de decisão
-  const monthlyExpenses = rows.reduce((s, r) => s + (r.actual || 0), 0);
-  const avgExpense = monthlyExpenses > 0 ? monthlyExpenses : 1;
-  const coverage = netWorth.total > 0 ? (netWorth.total / avgExpense).toFixed(1) : "0.0";
-  const runway = coverage;
-  const worstCase = forecast.map((f) => {
-    const total = netWorth.total || 0;
-    const diff = f.projected_balance - total;
-    return { month: f.month, balance: total + Math.trunc((diff * 4) / 5) };
-  });
-  const cutSuggestions = rows
-    .filter((r) => r.planned > 0 && r.actual > r.planned)
-    .sort((a, b) => (b.actual - b.planned) - (a.actual - a.planned))
-    .slice(0, 5);
-  const cutHtml = cutSuggestions.length
-    ? cutSuggestions.map((r) => `<li>${esc(r.category)} — excesso ${fmtMinor(r.actual - r.planned)}</li>`).join("")
-    : "<li>Sem estouros no mês.</li>";
-  const decisionContainer = document.createElement("div");
-  decisionContainer.innerHTML = `
-    <h3>Painel de decisão (corte de orçamento / reserva)</h3>
-    <div class="report-grid">
-      <section>
-        <p><b>Cobertura de caixa:</b> ${coverage} meses de despesa</p>
-        <p><b>Runway:</b> ${runway} meses</p>
-        <p><b>Gasto do mês:</b> ${fmtMinor(monthlyExpenses)}</p>
-        <p><b>Saldo atual:</b> ${fmtMinor(netWorth.total || 0)}</p>
-      </section>
-      <section>
-        <p><b>Cenário base (6 meses):</b></p>
-        <ul>${forecast.slice(0, 6).map((f) => `<li>${esc(f.month)}: ${fmtMinor(f.projected_balance)}</li>`).join("")}</ul>
-        <p><b>Cenário conservador:</b></p>
-        <ul>${worstCase.slice(0, 6).map((f) => `<li>${esc(f.month)}: ${fmtMinor(f.balance)}</li>`).join("")}</ul>
-      </section>
-    </div>
-    <h4>Cortes sugeridos</h4>
-    <ul>${cutHtml}</ul>`;
-  const annualEl = document.getElementById("annual-budget");
-  if (annualEl && annualEl.parentNode) {
-    annualEl.parentNode.insertBefore(decisionContainer, annualEl);
-  }
-
-  if (alerts.monthly && alerts.monthly.length) {
-    toast(`Orçamento: ${alerts.monthly.length} categoria(s) estouraram no mês.`, true);
-  }
-
-  document.getElementById("budget-nav").addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    const f = ev.target;
-    location.hash = `#/orcamento?ano=${f.year.value}&mes=${f.month.value}`;
-  });
-
-  focusFirstInput(document.getElementById("budget-form"));
-
-  document.getElementById("budget-form").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const f = ev.target;
-    const annualPlanned = parseBRL(f.annual_planned.value);
-    if (annualPlanned === null || annualPlanned < 0) { toast("Valor inválido", true); return; }
-    try {
-      await api("/api/budgets", {
-        method: "PUT",
-        body: JSON.stringify({
-          year, category_id: Number(f.category_id.value), annual_planned: annualPlanned,
-        }),
-      });
-      navigate();
-      toast("Orçamento anual salvo!");
-    } catch (err) { toast(err.message, true); }
-  });
-
-  app.querySelectorAll("tr[data-cat]").forEach((tr) => {
-    const id = Number(tr.dataset.cat);
-    tr.querySelector('[data-action="edit"]').addEventListener("click", () => {
-      startInlineBudgetEdit(tr, rows.find((r) => r.category_id === id), year, month);
+    select.parentElement.appendChild(container);
+    select.value = "";
+    container.querySelector('[data-action="cancel"]').addEventListener("click", () => {
+      container.remove();
     });
-  });
-}
-
-function startInlineBudgetEdit(tr, row, year, month) {
-  if (!row) { navigate(); return; }
-  tr.classList.add("editing");
-  tr.innerHTML = `
-    <td>${esc(row.category)}</td>
-    <td class="num"><input data-field="annual_planned" class="num" value="${fmtMinor(row.annual_planned || 0)}"></td>
-    <td class="num">${fmtMinor(row.planned)}</td>
-    <td class="num">${fmtMinor(row.actual)}</td>
-    <td class="num ${row.remaining < 0 ? "neg" : "pos"}">${fmtMinor(row.remaining)}</td>
-    <td class="bar-cell"></td>
-    <td class="cell-actions">
-      <button class="btn-link" data-action="save" title="Ctrl+Enter salva · Esc cancela">Salvar</button>
-      <button class="btn-link" data-action="cancel" title="Esc cancela">Cancelar</button>
-    </td>`;
-  focusFirstInput(tr);
-  tr.querySelector('[data-action="cancel"]').addEventListener("click", () => navigate());
-  tr.querySelector('[data-action="save"]').addEventListener("click", async () => {
-    const annualPlanned = parseBRL(tr.querySelector('[data-field="annual_planned"]').value);
-    if (annualPlanned === null || annualPlanned < 0) { toast("Valor inválido", true); return; }
-    try {
-      await api("/api/budgets", {
-        method: "PUT",
-        body: JSON.stringify({ year, category_id: row.category_id, annual_planned: annualPlanned }),
-      });
-      await navigate();
-      toast("Orçamento anual salvo!");
-    } catch (err) { toast(err.message, true); }
+    container.querySelector('[data-action="save"]').addEventListener("click", async () => {
+      const name = container.querySelector('[name="cc-name"]').value.trim();
+      if (!name) {
+        toast("Nome obrigatório", true);
+        return;
+      }
+      try {
+        const created = await api("/api/cost-centers", {
+          method: "POST",
+          body: JSON.stringify({ name }),
+        });
+        await refreshCache();
+        select.innerHTML = costCenterSelectHtml(created.id);
+        select.value = String(created.id);
+        container.remove();
+        toast("Centro de custo criado!");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
   });
 }
 
@@ -1779,17 +2048,10 @@ async function viewDashboard() {
   const year = Number(params.get("ano")) || now.getFullYear();
   const month = Number(params.get("mes")) || now.getMonth() + 1;
   const monthNames = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
-  const pad = (n) => String(n).padStart(2, "0");
-  const start = `${year}-${pad(month)}-01`;
-  const end = `${year}-${pad(month)}-31`;
   const monthLabel = `${monthNames[month - 1]}/${year}`;
 
-  const [data, budgetAlerts, monthTxns, spending, forecast, purposeData] = await Promise.all([
+  const [data, purposeData] = await Promise.all([
     api(`/api/reports/dashboard?year=${year}&month=${month}`),
-    api(`/api/budgets/alerts?year=${year}&month=${month}`).catch(() => ({ monthly: [], annual: [] })),
-    api(`/api/transactions?start=${start}&end=${end}`).catch(() => []),
-    api(`/api/reports/spending?start=${start}&end=${end}`).catch(() => []),
-    api("/api/reports/forecast?months=3").catch(() => []),
     api("/api/purpose").catch(() => ({ cycle: null })),
   ]);
 
@@ -1798,66 +2060,28 @@ async function viewDashboard() {
   const future = data.future;
   const credit = data.credit;
   const purposeCycle = purposeData.cycle;
-
-  const accountRows = data.accounts.map((a) => `
-    <tr>
-      <td>${esc(a.name)}</td>
-      <td>${esc(accountTypeLabel(a.type))}</td>
-      <td class="num ${a.balance < 0 ? "neg" : ""}">${fmtMinor(a.balance)}</td>
-      <td class="num ${a.future < 0 ? "neg" : a.future > 0 ? "pos" : "muted"}"
-          title="Lançamentos futuros">${a.future ? fmtMinor(a.future) : "—"}</td>
-      <td class="num">${a.credit_limit > 0 ? fmtMinor(a.credit_limit) : "—"}</td>
-      <td class="num ${a.available < 0 ? "neg" : ""}">${fmtMinor(a.available)}</td>
-    </tr>`).join("");
-
   const creditPct = credit.used_pct || 0;
 
-  const recentTxns = [...monthTxns].sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 8);
-  const recentRows = recentTxns.map((t) => `
-    <tr>
-      <td>${fmtDate(t.date)}</td>
-      <td>${esc(t.description || "—")}</td>
-      <td class="num ${t.amount < 0 ? "neg" : "pos"}">${fmtMinor(t.amount)}</td>
-    </tr>`).join("");
-
-  const topCats = spending.slice(0, 5);
-  const topRows = topCats.map((c) => `
-    <tr><td>${esc(c.category)}</td><td class="num">${fmtMinor(c.total)}</td></tr>`).join("");
-
-  const forecastRows = forecast.map((f) => `
-    <tr><td>${esc(f.month)}</td><td class="num">${fmtMinor(f.projected_balance)}</td></tr>`).join("");
-
-  const budgetAlertRows = (budgetAlerts.monthly || []).map((a) => `
-    <li>${esc(a.category)} — realizado ${fmtMinor(a.actual)} de ${fmtMinor(a.planned)}</li>`).join("");
-
-  const resultHint = (flow.prev_income || flow.prev_expense)
-    ? `vs. ${fmtMinor(flow.prev_result)} no mês anterior`
-    : "sem movimento no mês anterior";
+  const resultHint = flow.result >= 0 ? "Sobrou no mês" : "Faltou no mês";
   const savingsHint = flow.savings_rate == null
-    ? "sem receitas no mês"
-    : `${fmtMinor(flow.result)} ficaram no caixa`;
+    ? "Sem receitas no mês"
+    : "Parte das receitas que sobrou";
   const payableHint = titles.payable_count
     ? `${titles.payable_count} em aberto${titles.overdue_count ? ` · ${titles.overdue_count} vencido(s)` : ""}`
-    : "nenhum em aberto";
+    : "Nenhum em aberto";
   const receivableHint = titles.receivable_count
     ? `${titles.receivable_count} em aberto`
-    : "nenhum em aberto";
+    : "Nenhum em aberto";
   const futureHint = future.count
-    ? `${future.count} lançamento(s) agendado(s)`
-    : "nenhum agendado";
+    ? `${future.count} agendado(s) · não entram no saldo`
+    : "Nenhum agendado";
   const creditUsedHint = credit.limit_total > 0
     ? `${creditPct}% de ${fmtMinor(credit.limit_total)}`
-    : "sem limite cadastrado";
-  const increaseRows = (data.category_increases || []).slice(0, 5).map((row) => `
-    <tr>
-      <td>${esc(row.category)}</td>
-      <td class="num">${fmtMinor(row.previous)}</td>
-      <td class="num">${fmtMinor(row.current)}</td>
-      <td class="num neg">+${row.change}%</td>
-    </tr>`).join("");
+    : "Sem limite cadastrado";
 
   app.innerHTML = `
     <h2>Painel</h2>
+    <p class="section-caption">Quanto entrou, quanto saiu e o que precisa de atenção — em uma olhada.</p>
     <form id="dash-nav" class="form-row form-flex">
       <label>Ano <input type="number" name="year" value="${year}" min="2000" max="2200"></label>
       <label>Mês
@@ -1868,99 +2092,35 @@ async function viewDashboard() {
       <button type="submit">Ver</button>
     </form>
 
-    <h3>Resumo do mês — ${monthLabel}</h3>
+    <h3>Resumo de ${monthLabel}</h3>
     <div class="cards">
-      ${dashCard("Receitas do mês", fmtMinor(flow.income), "pos", dashChangeHint(flow.income_change))}
-      ${dashCard("Despesas do mês", fmtMinor(flow.expense), "neg", dashChangeHint(flow.expense_change))}
-      ${dashCard("Resultado do mês", fmtMinor(flow.result), flow.result < 0 ? "neg" : "pos", resultHint)}
+      ${dashCard("Receitas", fmtMinor(flow.income), "pos", `Entrou no mês · ${dashChangeHint(flow.income_change)}`)}
+      ${dashCard("Despesas", fmtMinor(flow.expense), "neg", `Saiu no mês · ${dashChangeHint(flow.expense_change)}`)}
+      ${dashCard("Resultado", fmtMinor(flow.result), flow.result < 0 ? "neg" : "pos", resultHint)}
       ${dashCard("Taxa de poupança", flow.savings_rate == null ? "—" : `${flow.savings_rate}%`, flow.savings_rate != null && flow.savings_rate < 0 ? "neg" : "pos", savingsHint)}
     </div>
 
-    <h3>Posição atual</h3>
+    <h3>Posição hoje</h3>
     <div class="cards">
-      ${dashCard("Saldo em contas", fmtMinor(data.assets_total), data.assets_total < 0 ? "neg" : "pos", "disponível até hoje")}
-      ${dashCard("Patrimônio líquido", fmtMinor(data.net_worth), data.net_worth < 0 ? "neg" : "pos", "saldo em contas menos crédito usado")}
-      ${dashCard("Crédito utilizado", fmtMinor(credit.used_total), "neg", creditUsedHint)}
-      ${dashCard("Crédito disponível", fmtMinor(credit.available_total), credit.available_total < 0 ? "neg" : "pos", "saldo + limite das contas")}
+      ${dashCard("Saldo em contas", fmtMinor(data.assets_total), data.assets_total < 0 ? "neg" : "pos", "Disponível até hoje")}
+      ${dashCard("Patrimônio líquido", fmtMinor(data.net_worth), data.net_worth < 0 ? "neg" : "pos", "Contas menos crédito usado")}
       ${dashCard("Títulos a pagar", fmtMinor(titles.payable_open), titles.payable_count ? "neg" : "", payableHint)}
       ${dashCard("Títulos a receber", fmtMinor(titles.receivable_open), titles.receivable_open > 0 ? "pos" : "", receivableHint)}
       ${dashCard("Lançamentos futuros", fmtMinor(future.net), future.net < 0 ? "neg" : future.net > 0 ? "pos" : "", futureHint)}
+      ${dashCard("Crédito usado", fmtMinor(credit.used_total), credit.used_total > 0 ? "neg" : "", creditUsedHint)}
     </div>
-
-    <h3>Propósito 90 dias</h3>
-    <div class="cards">${renderPurposeCard(purposeCycle)}</div>
-
-    <h3>Uso do limite de crédito</h3>
-    ${credit.limit_total > 0
-      ? `<div class="bar credit-bar"><div class="bar-fill ${creditPct >= 90 ? "over" : ""}" style="width:${Math.min(100, creditPct)}%"></div></div>
-    <p class="placeholder">${creditPct}% do limite total utilizado (${fmtMinor(credit.used_total)} de ${fmtMinor(credit.limit_total)}).</p>`
-      : '<p class="placeholder">Nenhuma conta com limite de crédito cadastrado.</p>'}
-
-    <h3>Sugestões</h3>
-    ${renderSuggestions(data.suggestions)}
 
     <div class="report-grid">
       <section>
-        <h3>Alertas de orçamento (${monthLabel})</h3>
-        ${budgetAlertRows ? `<ul>${budgetAlertRows}</ul>` : '<p class="placeholder">Sem estouros no mês.</p>'}
+        <h3>Precisa de atenção</h3>
+        <p class="section-caption">Prioridades do mês com atalho para resolver.</p>
+        ${renderSuggestions(data.suggestions.slice(0, 5))}
       </section>
       <section>
-        <h3>Títulos vencidos/vencendo</h3>
-        <p class="${titles.overdue_count ? "neg" : "placeholder"}">
-          Vencidos: ${titles.overdue_count} — ${fmtMinor(titles.overdue_amount)}
-        </p>
-        <p class="placeholder">
-          Vencendo em 7 dias: ${titles.upcoming_count} — ${fmtMinor(titles.upcoming_amount)}
-        </p>
+        <h3>Propósito 90 dias</h3>
+        <div class="cards">${renderPurposeCard(purposeCycle)}</div>
       </section>
-    </div>
-
-    <h3>Gastos em alta vs. mês anterior</h3>
-    <div class="table-wrap">
-      <table class="grid">
-        <thead>
-          <tr>
-            <th>Categoria</th>
-            <th class="num">Mês anterior</th>
-            <th class="num">Este mês</th>
-            <th class="num">Variação</th>
-          </tr>
-        </thead>
-        <tbody>${increaseRows || '<tr><td colspan="4" class="placeholder">Sem aumentos relevantes de gastos.</td></tr>'}</tbody>
-      </table>
-    </div>
-
-    <h3>Top despesas do mês</h3>
-    <div class="table-wrap">
-      <table class="grid">
-        <thead><tr><th>Categoria</th><th class="num">Total</th></tr></thead>
-        <tbody>${topRows || '<tr><td colspan="2" class="placeholder">Sem despesas.</td></tr>'}</tbody>
-      </table>
-    </div>
-
-    <h3>Últimas movimentações</h3>
-    <div class="table-wrap">
-      <table class="grid">
-        <thead><tr><th>Data</th><th>Descrição</th><th class="num">Valor</th></tr></thead>
-        <tbody>${recentRows || '<tr><td colspan="3" class="placeholder">Sem movimentos no período — ajuste os filtros ou lance uma transação.</td></tr>'}</tbody>
-      </table>
-    </div>
-
-    <h3>Projeção de saldo (3 meses)</h3>
-    <div class="table-wrap">
-      <table class="grid">
-        <thead><tr><th>Mês</th><th class="num">Saldo projetado</th></tr></thead>
-        <tbody>${forecastRows || '<tr><td colspan="2" class="placeholder">Sem projeção.</td></tr>'}</tbody>
-      </table>
-    </div>
-
-    <h3>Saldos das contas</h3>
-    <table class="grid">
-      <thead><tr><th>Conta</th><th>Tipo</th><th class="num">Saldo</th>
-        <th class="num" title="Lançamentos futuros">Futuros</th>
-        <th class="num">Limite</th><th class="num">Disponível</th></tr></thead>
-      <tbody>${accountRows || '<tr><td colspan="6" class="placeholder">Sem contas ainda — cadastre a primeira em "Contas".</td></tr>'}</tbody>
-    </table>`;
+    </div>`;
 
   document.getElementById("dash-nav").addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -2011,15 +2171,15 @@ async function viewReports() {
   const start = `${year}-01-01`;
   const end = `${year}-12-31`;
 
-  const [spending, worth, flow, forecast, dre, byCc, delinquency, byAccount] = await Promise.all([
+  const [spending, worth, flow, forecast, dre, byCc, byAccount, budgets] = await Promise.all([
     api(`/api/reports/spending?start=${start}&end=${end}`),
     api("/api/reports/net-worth"),
     api(`/api/reports/cash-flow?start=${start}&end=${end}`),
     api("/api/reports/forecast?months=12"),
     api(`/api/reports/income-statement?start=${start}&end=${end}`),
     api(`/api/reports/by-cost-center?start=${start}&end=${end}`),
-    api("/api/reports/delinquency").catch(() => []),
     api(`/api/reports/by-account?start=${start}&end=${end}`).catch(() => []),
+    api(`/api/budgets?year=${year}`).catch(() => []),
   ]);
 
   const spendRows = spending.map((r) => `
@@ -2047,10 +2207,19 @@ async function viewReports() {
     <tr><td>${esc(r.category)}</td><td class="num neg">${fmtMinor(r.total)}</td></tr>`).join("");
   const ccRows = byCc.map((r) => `
     <tr><td>${esc(r.cost_center)}</td><td class="num ${r.total < 0 ? "neg" : "pos"}">${fmtMinor(r.total)}</td></tr>`).join("");
-  const delinquencyRows = delinquency.map((r) => `
-    <tr><td>${esc(r.favorecido)}</td><td class="num">${r.count}</td><td class="num neg">${fmtMinor(r.total)}</td></tr>`).join("");
   const accountRowsReport = byAccount.map((r) => `
     <tr><td>${esc(r.account)}</td><td class="num ${r.total < 0 ? "neg" : "pos"}">${fmtMinor(r.total)}</td></tr>`).join("");
+  const budgetRows = budgets.map((r) => `
+    <tr>
+      <td>${esc(r.category)}</td>
+      <td class="num">${fmtMinor(r.annual_planned)}</td>
+      <td class="num">${fmtMinor(r.annual_actual)}</td>
+      <td class="num ${r.annual_remaining < 0 ? "neg" : "pos"}">${fmtMinor(r.annual_remaining)}</td>
+    </tr>`).join("");
+  const budgetPlannedTotal = budgets.reduce((s, r) => s + (r.annual_planned || 0), 0);
+  const budgetActualTotal = budgets.reduce((s, r) => s + (r.annual_actual || 0), 0);
+  const budgetRemainingTotal = budgetPlannedTotal - budgetActualTotal;
+  const expenseCats = cache.categories.filter((c) => c.kind === "expense");
 
   app.innerHTML = `
     <h2>Relatórios — ${year}</h2>
@@ -2092,6 +2261,31 @@ async function viewReports() {
         <tbody>${flowRows || '<tr><td colspan="4" class="placeholder">Sem movimentos.</td></tr>'}</tbody>
       </table>
     </div>
+
+    <h3 id="relatorio-orcamento">Orçamento do ano</h3>
+    <p class="section-caption">Planejado x realizado por categoria. O fluxo de caixa acima mostra
+      as entradas e saídas que alimentam o realizado.</p>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Categoria</th><th class="num">Planejado</th><th class="num">Realizado</th>
+          <th class="num">Saldo</th></tr></thead>
+        <tbody>${budgetRows || '<tr><td colspan="4" class="placeholder">Sem orçamento anual. Defina os valores abaixo.</td></tr>'}</tbody>
+        <tfoot><tr>
+          <td><b>Total</b></td>
+          <td class="num"><b>${fmtMinor(budgetPlannedTotal)}</b></td>
+          <td class="num"><b>${fmtMinor(budgetActualTotal)}</b></td>
+          <td class="num ${budgetRemainingTotal < 0 ? "neg" : "pos"}"><b>${fmtMinor(budgetRemainingTotal)}</b></td>
+        </tr></tfoot>
+      </table>
+    </div>
+    <details class="inline-form">
+      <summary>Definir orçamento anual</summary>
+      <form id="report-budget-form" class="form-row form-flex">
+        <label>Categoria <select name="category_id">${selectOptions(expenseCats)}</select></label>
+        <label>Valor anual <input name="annual_planned" value="0,00" class="num"></label>
+        <button type="submit">Salvar orçamento</button>
+      </form>
+    </details>
 
     <h3>Projeção de fluxo de caixa (12 meses)</h3>
     <div class="table-wrap">
@@ -2135,13 +2329,6 @@ async function viewReports() {
       </table>
     </div>
 
-    <h3>Inadimplência por favorecido</h3>
-    <div class="table-wrap">
-      <table class="grid">
-        <thead><tr><th>Favorecido</th><th class="num">Títulos</th><th class="num">Total vencido</th></tr></thead>
-        <tbody>${delinquencyRows || '<tr><td colspan="3" class="placeholder">Sem inadimplência.</td></tr>'}</tbody>
-      </table>
-    </div>
     <canvas id="bars" width="800" height="180"></canvas>`;
 
   document.getElementById("rep-nav").addEventListener("submit", (ev) => {
@@ -2153,285 +2340,82 @@ async function viewReports() {
     openReport(`/reports/print?year=${year}`);
   });
 
+  document.getElementById("report-budget-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const annualPlanned = parseBRL(f.annual_planned.value);
+    if (annualPlanned === null || annualPlanned < 0) {
+      toast("Valor inválido", true);
+      return;
+    }
+    try {
+      await api("/api/budgets", {
+        method: "PUT",
+        body: JSON.stringify({
+          year,
+          category_id: Number(f.category_id.value),
+          annual_planned: annualPlanned,
+        }),
+      });
+      toast("Orçamento anual salvo!");
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  if (params.get("secao") === "orcamento") {
+    const target = document.getElementById("relatorio-orcamento");
+    if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   drawPie(document.getElementById("pie"), spending);
   drawBars(document.getElementById("bars"), spending);
 }
 
-// ---------- vista: centros de custo ----------
-async function viewCostCenters() {
-  const items = await api("/api/cost-centers");
-  const rows = items.map((c) => `
-    <tr data-id="${c.id}">
-      <td>${esc(c.name)}</td>
-      <td>${c.active ? "Ativo" : "Inativo"}</td>
-      <td class="cell-actions">
-        <button class="btn-link danger" data-action="delete">Excluir</button>
-      </td>
-    </tr>`).join("");
-
-  app.innerHTML = `
-    <h2>Centros de custo</h2>
-    <div class="table-wrap">
-      <table class="grid">
-        <thead><tr><th>Nome</th><th>Status</th><th></th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="3" class="placeholder">Sem centros de custo ainda — crie em "Centros de custo".</td></tr>'}</tbody>
-      </table>
-    </div>
-    <h3>Novo centro de custo</h3>
-    <form id="cc-form" class="form-row form-flex">
-      <label>Nome <input name="name" required maxlength="120"></label>
-      <button type="submit">Salvar</button>
-    </form>`;
-
-  document.getElementById("cc-form").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const f = ev.target;
-    try {
-      await api("/api/cost-centers", {
-        method: "POST",
-        body: JSON.stringify({ name: f.name.value }),
-      });
-      navigate();
-      toast("Centro de custo salvo!");
-    } catch (err) { toast(err.message, true); }
-  });
-
-  app.querySelectorAll("tr[data-id]").forEach((tr) => {
-    const id = Number(tr.dataset.id);
-    tr.querySelector('[data-action="delete"]').addEventListener("click", async () => {
-      if (!window.confirm("Excluir centro de custo?")) return;
-      try {
-        await api(`/api/cost-centers/${id}`, { method: "DELETE" });
-        navigate();
-        toast("Centro de custo excluído");
-      } catch (err) { toast(err.message, true); }
-    });
-  });
-}
-
-// ---------- vista: favorecidos ----------
-async function viewFavorecidos() {
-  const items = await api("/api/favorecidos");
-  const rows = items.map((f) => `
-    <tr data-id="${f.id}">
-      <td>${esc(f.name)}</td>
-      <td>${esc(f.kind)}</td>
-      <td>${esc(f.document || "—")}</td>
-      <td>${esc(f.phone || "—")}</td>
-      <td>${f.active ? "Ativo" : "Inativo"}</td>
-      <td class="cell-actions">
-        <button class="btn-link danger" data-action="delete">Excluir</button>
-      </td>
-    </tr>`).join("");
-
-  app.innerHTML = `
-    <h2>Favorecidos (clientes/fornecedores)</h2>
-    <div class="table-wrap">
-      <table class="grid">
-        <thead><tr><th>Nome</th><th>Tipo</th><th>Documento</th><th>Telefone</th>
-          <th>Status</th><th></th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="6" class="placeholder">Sem favorecidos ainda — cadastre clientes/fornecedores em "Favorecidos".</td></tr>'}</tbody>
-      </table>
-    </div>
-    <h3>Novo favorecido</h3>
-    <form id="fav-form" class="form-row form-flex">
-      <label>Nome <input name="name" required maxlength="160"></label>
-      <label>Tipo
-        <select name="kind">
-          <option value="supplier">Fornecedor</option>
-          <option value="customer">Cliente</option>
-          <option value="both">Ambos</option>
-        </select>
-      </label>
-      <label>Documento <input name="document" maxlength="20"></label>
-      <label>Telefone <input name="phone" maxlength="40"></label>
-      <label>E-mail <input name="email" maxlength="160"></label>
-      <button type="submit">Salvar</button>
-    </form>`;
-
-  document.getElementById("fav-form").addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const f = ev.target;
-    try {
-      await api("/api/favorecidos", {
-        method: "POST",
-        body: JSON.stringify({
-          name: f.name.value,
-          kind: f.kind.value,
-          document: f.document.value,
-          phone: f.phone.value,
-          email: f.email.value,
-        }),
-      });
-      navigate();
-      toast("Favorecido salvo!");
-    } catch (err) { toast(err.message, true); }
-  });
-
-  app.querySelectorAll("tr[data-id]").forEach((tr) => {
-    const id = Number(tr.dataset.id);
-    tr.querySelector('[data-action="delete"]').addEventListener("click", async () => {
-      if (!window.confirm("Excluir favorecido?")) return;
-      try {
-        await api(`/api/favorecidos/${id}`, { method: "DELETE" });
-        navigate();
-        toast("Favorecido excluído");
-      } catch (err) { toast(err.message, true); }
-    });
-  });
-}
-
 // ---------- vista: CAR/CAP ----------
-async function viewTitles() {
-  const typeFilter = "all";
-  const statusFilter = "all";
-  const alerts = await api("/api/titles/alerts").catch(() => ({ overdue: [], upcoming: [] }));
-  const items = await api("/api/titles");
-  const rows = items.map((t) => `
-    <tr data-id="${t.id}">
-      <td>${t.type === "receivable" ? "A receber" : "A pagar"}</td>
-      <td>${esc(t.description)}</td>
-      <td>${esc(t.favorecido || "—")}</td>
-      <td>${fmtDate(t.due_date)}</td>
-      <td class="num">${fmtMinor(t.amount)}</td>
-      <td class="${t.status === "paid" ? "pos" : t.status === "cancelled" ? "muted" : (t.due_date < new Date().toISOString().slice(0,10) ? "neg" : "")}">${esc(t.status)}${t.status === "partial" ? ` (${fmtMinor(t.paid_amount)}/${fmtMinor(t.amount)})` : ""}</td>
-      <td class="cell-actions">
-        ${t.status === "open" ? '<button class="btn-link" data-action="pay">Pagar</button>' : ""}
-        <button class="btn-link" data-action="edit">Editar</button>
-        <button class="btn-link danger" data-action="delete">Excluir</button>
-      </td>
-    </tr>`).join("");
 
-  app.innerHTML = `
-    <h2>Contas a pagar e a receber</h2>
-    ${alerts.overdue.length ? `<p class="error">Títulos vencidos: ${alerts.overdue.length}</p>` : ""}
-    ${alerts.upcoming.length ? `<p class="placeholder">Vencendo em 7 dias: ${alerts.upcoming.length}</p>` : ""}
-    <div class="table-wrap">
-      <table class="grid">
-        <thead><tr><th>Tipo</th><th>Descrição</th><th>Favorecido</th><th>Vencimento</th>
-          <th class="num">Valor</th><th>Status</th><th></th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="7" class="placeholder">Sem títulos.</td></tr>'}</tbody>
-      </table>
-    </div>
-    <h3>Novo título</h3>
-    <form id="title-form" class="form-row form-flex">
-      <label>Tipo
-        <select name="type">
-          <option value="payable">A pagar</option>
-          <option value="receivable">A receber</option>
-        </select>
-      </label>
-      <label>Descrição <input name="description" required maxlength="240" list="title-description-options"></label>
-      <label>Favorecido
-        <select name="favorecido_id">
-          <option value="">(nenhum)</option>
-          ${ (cache.favorecidos || []).map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join("") }
-        </select>
-      </label>
-      <label>Categoria (opcional)
-        <select name="category_id">
-          <option value="">(nenhuma)</option>
-          ${ (cache.categories || []).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") }
-        </select>
-      </label>
-      <label>Centro de custo (opcional)
-        <select name="cost_center_id">
-          <option value="">(nenhum)</option>
-          ${ (cache.costCenters || []).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("") }
-        </select>
-      </label>
-      <label>Vencimento <input type="date" name="due_date" required></label>
-      <label>Valor <input name="amount" class="num" value="0,00" required></label>
-      <label>Conta (opcional)
-        <select name="account_id">${selectOptions(cache.accounts)}</select>
-      </label>
-      <button type="submit">Salvar</button>
-    </form>
-    <datalist id="title-description-options"></datalist>`;
+const RECURRENCE_KIND_LABELS = {
+  consortium: "Consórcio",
+  financing: "Financiamento",
+  subscription: "Assinatura",
+  rent: "Aluguel",
+  other: "Recorrente",
+};
 
-  const titleForm = document.getElementById("title-form");
-  const titleDesc = titleForm.querySelector('[name="description"]');
-  wireDescriptionAutocomplete(titleDesc, "title-description-options");
-  if (titleDesc) {
-    let t = null;
-    titleDesc.addEventListener("input", () => {
-      clearTimeout(t);
-      t = setTimeout(async () => {
-        const desc = titleDesc.value.trim();
-        if (!desc) return;
-        const favSel = titleForm.querySelector('[name="favorecido_id"]');
-        const catSel = titleForm.querySelector('[name="category_id"]');
-        const ccSel = titleForm.querySelector('[name="cost_center_id"]');
-        try {
-          const res = await api(`/api/titles/suggest-link?description=${encodeURIComponent(desc)}`);
-          if (res && res.favorecido_id && favSel && !favSel.value) favSel.value = res.favorecido_id;
-          if (res && res.category_id && catSel && !catSel.value) catSel.value = res.category_id;
-          if (res && res.cost_center_id && ccSel && !ccSel.value) ccSel.value = res.cost_center_id;
-        } catch (e) {}
-      }, 400);
-    });
-  }
+const RECURRENCE_INTERVAL_LABELS = {
+  weekly: "semana",
+  biweekly: "quinzena",
+  monthly: "mês",
+  bimonthly: "bimestre",
+  quarterly: "trimestre",
+  semiannual: "semestre",
+  annual: "ano",
+};
 
-  titleForm.addEventListener("submit", async (ev) => {
-    ev.preventDefault();
-    const f = ev.target;
-    const amount = parseBRL(f.amount.value);
-    if (amount === null || amount <= 0) { toast("Valor inválido", true); return; }
-    try {
-      await api("/api/titles", {
-        method: "POST",
-        body: JSON.stringify({
-          type: f.type.value,
-          description: f.description.value,
-          favorecido_id: f.favorecido_id.value || null,
-          category_id: f.category_id.value || null,
-          cost_center_id: f.cost_center_id.value || null,
-          due_date: f.due_date.value,
-          amount,
-          account_id: f.account_id.value || null,
-        }),
-      });
-      navigate();
-      toast("Título salvo!");
-    } catch (err) { toast(err.message, true); }
-  });
+const TITLE_STATUS_LABELS = {
+  open: "Em aberto",
+  paid: "Pago",
+  partial: "Parcial",
+  cancelled: "Cancelado",
+};
 
-  app.querySelectorAll("tr[data-id]").forEach((tr) => {
-    const id = Number(tr.dataset.id);
-    const title = items.find((t) => t.id === id);
-    const payBtn = tr.querySelector('[data-action="pay"]');
-    if (payBtn) {
-      payBtn.addEventListener("click", async () => {
-        const remaining = title.amount - (title.paid_amount || 0);
-        const input = window.prompt("Valor a pagar (centavos):", String(remaining));
-        if (input === null) return;
-        const amount = parseBRL(input);
-        if (amount === null || amount <= 0) { toast("Valor inválido", true); return; }
-        try {
-          await api(`/api/titles/${id}/pay`, {
-            method: "POST",
-            body: JSON.stringify({ paid_date: new Date().toISOString().slice(0, 10), amount }),
-          });
-          navigate();
-          toast("Pagamento registrado!");
-        } catch (err) { toast(err.message, true); }
-      });
-    }
-    tr.querySelector('[data-action="delete"]').addEventListener("click", async () => {
-      if (!window.confirm("Excluir título?")) return;
-      try {
-        await api(`/api/titles/${id}`, { method: "DELETE" });
-        navigate();
-        toast("Título excluído");
-      } catch (err) { toast(err.message, true); }
-    });
-  });
+function recurrenceLabel(title) {
+  if (!title.recurrence_id) return "—";
+  const kind = RECURRENCE_KIND_LABELS[title.recurrence_kind] || "Recorrente";
+  return `${kind} · ${title.installment_no}/${title.installment_total}`;
+}
+
+function recurrenceTitle(title) {
+  if (!title.recurrence_id) return "";
+  const kind = RECURRENCE_KIND_LABELS[title.recurrence_kind] || "Recorrente";
+  const interval = RECURRENCE_INTERVAL_LABELS[title.recurrence_interval] || "";
+  return interval ? `${kind} · a cada ${interval}` : kind;
 }
 
 // ---------- vista: importar ----------
 
 async function viewImport() {
   app.innerHTML = `
+    ${movimentacaoTabs("importar")}
     <h2>Importar extrato (QIF / OFX / texto colado)</h2>
     <p class="placeholder">Categorias e centros de custo são vinculados automaticamente pelo histórico da descrição; ajuste no Extrato se necessário.</p>
     <form id="import-form" class="form-row form-flex import-form-layout">
@@ -2604,6 +2588,15 @@ async function viewMei() {
       <td class="num ${m.result < 0 ? "neg" : "pos"}">${fmtMinor(m.result)}</td>
     </tr>`).join("");
 
+  const cashRows = report.months.map((m) => `
+    <tr>
+      <td>${shortMonths[m.month - 1]}/${year}</td>
+      <td class="num pos">${fmtMinor(m.inflow)}</td>
+      <td class="num neg">${fmtMinor(m.outflow)}</td>
+      <td class="num ${m.net < 0 ? "neg" : "pos"}">${fmtMinor(m.net)}</td>
+      <td class="num ${m.cumulative < 0 ? "neg" : "pos"}">${fmtMinor(m.cumulative)}</td>
+    </tr>`).join("");
+
   const lineRows = caderno.lines.map((line) => `
     <tr class="${line.total ? "total-row" : ""}">
       <td>${line.number}</td>
@@ -2652,6 +2645,7 @@ async function viewMei() {
       <label>Mês <select name="month">${monthOptions}</select></label>
       <button type="submit">Ver</button>
       <button type="button" id="mei-pdf">Gerar PDF do mês</button>
+      <button type="button" id="mei-pdf-year">Gerar PDF do ano</button>
     </form>
 
     <h3>Relatório Mensal das Receitas Brutas</h3>
@@ -2729,6 +2723,25 @@ async function viewMei() {
           <td class="num ${report.result_total < 0 ? "neg" : "pos"}"><b>${fmtMinor(report.result_total)}</b></td>
         </tr></tfoot>
       </table>
+    </div>
+
+    <h3>Fluxo de caixa do ano</h3>
+    <p class="section-caption">Entradas e saídas de todas as transações do perfil, exceto
+      transferências. Inclui lançamentos ainda sem categoria.</p>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Mês</th><th class="num">Entradas</th>
+          <th class="num">Saídas</th><th class="num">Fluxo líquido</th>
+          <th class="num">Acumulado</th></tr></thead>
+        <tbody>${cashRows}</tbody>
+        <tfoot><tr>
+          <td><b>Total</b></td>
+          <td class="num pos"><b>${fmtMinor(report.inflow_total)}</b></td>
+          <td class="num neg"><b>${fmtMinor(report.outflow_total)}</b></td>
+          <td class="num ${report.net_total < 0 ? "neg" : "pos"}"><b>${fmtMinor(report.net_total)}</b></td>
+          <td class="num ${report.net_total < 0 ? "neg" : "pos"}"><b>${fmtMinor(report.net_total)}</b></td>
+        </tr></tfoot>
+      </table>
     </div>`;
 
   document.getElementById("mei-nav").addEventListener("submit", (ev) => {
@@ -2737,6 +2750,9 @@ async function viewMei() {
   });
   document.getElementById("mei-pdf").addEventListener("click", () => {
     openReport(`/reports/mei?year=${year}&month=${month}`);
+  });
+  document.getElementById("mei-pdf-year").addEventListener("click", () => {
+    openReport(`/reports/mei?year=${year}`);
   });
 }
 
@@ -3308,19 +3324,41 @@ const routes = {
   "#/proposito": viewPurpose,
   "#/contas": viewAccounts,
   "#/extrato": viewTransactions,
-  "#/orcamento": viewBudget,
   "#/relatorios": viewReports,
   "#/mei": viewMei,
-  "#/carcap": viewTitles,
-  "#/favorecidos": viewFavorecidos,
-  "#/centros": viewCostCenters,
   "#/importar": viewImport,
   "#/config": viewSettings,
 };
 
+// Conta, Extrato e Importar são etapas dentro do menu Movimentação.
+const NAV_ALIASES = {
+  "#/contas": "#/movimentacao",
+  "#/extrato": "#/movimentacao",
+  "#/importar": "#/movimentacao",
+};
+
+function updateNavActive(base) {
+  const target = NAV_ALIASES[base] || base;
+  document.querySelectorAll("#main-nav a").forEach((link) => {
+    const href = link.getAttribute("href") || "";
+    link.classList.toggle("active", href === target);
+  });
+}
+
 async function navigate() {
   const hash = location.hash || "#/painel";
   const base = hash.split("?")[0];
+  const legacyRedirects = {
+    "#/movimentacao": "#/extrato",
+    "#/carcap": "#/extrato",
+    "#/orcamento": "#/relatorios?secao=orcamento",
+    "#/centros": "#/extrato",
+    "#/favorecidos": "#/painel",
+  };
+  if (legacyRedirects[base]) {
+    location.replace(legacyRedirects[base]);
+    return;
+  }
   const handler = routes[base];
   if (!handler) {
     app.innerHTML = `<p class="placeholder">Em construção: <b>${esc(base)}</b></p>`;
@@ -3329,6 +3367,7 @@ async function navigate() {
   try {
     await refreshCache();
     wireProfileSelect();
+    updateNavActive(base);
     await handler();
     syncGridColumns(document);
     requestAnimationFrame(() => focusFirstInput(app));

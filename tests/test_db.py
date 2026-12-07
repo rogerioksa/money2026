@@ -286,10 +286,21 @@ def test_legacy_migration_adds_title_cost_center(tmp_path):
     with engine.connect() as conn:
         cols = {r[1] for r in conn.execute(text("PRAGMA table_info(titles)"))}
         assert "cost_center_id" in cols
+        assert {
+            "recurrence_id",
+            "recurrence_kind",
+            "recurrence_interval",
+            "installment_no",
+            "installment_total",
+        } <= cols
         row = conn.execute(
-            text("SELECT description, amount, cost_center_id FROM titles")
+            text(
+                "SELECT description, amount, cost_center_id, recurrence_id,"
+                " recurrence_kind, recurrence_interval, installment_no,"
+                " installment_total FROM titles"
+            )
         ).fetchone()
-        assert row == ("ENERGIA", 25000, None)
+        assert row == ("ENERGIA", 25000, None, "", "", "", 1, 1)
 
 
 def test_prepare_database_backs_up_legacy_and_sets_version(tmp_path):
@@ -427,3 +438,27 @@ def test_legacy_database_gets_purpose_tables(tmp_path):
         cols = {r[1] for r in conn.execute(text("PRAGMA table_info(purpose_cycles)"))}
         assert {"profile_id", "text", "reason", "start_date", "created_at"} <= cols
         assert conn.execute(text("PRAGMA user_version")).scalar() == SCHEMA_VERSION
+
+
+def test_migration_adds_transaction_title_link(tmp_path):
+    """Banco antigo sem transactions.title_id e migrado sem perder dados."""
+    engine = connect(tmp_path / "legacy_title_link.sqlite")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE transactions ("
+            "id INTEGER PRIMARY KEY, profile_id INTEGER,"
+            "date VARCHAR(10), description VARCHAR(240),"
+            "account_id INTEGER, amount INTEGER)"
+        ))
+        conn.execute(text(
+            "INSERT INTO transactions (profile_id, date, description, account_id,"
+            " amount) VALUES (NULL, '2026-01-15', 'ANTIGA', NULL, -999)"
+        ))
+    init_db(engine)
+    with engine.connect() as conn:
+        cols = {r[1] for r in conn.execute(text("PRAGMA table_info(transactions)"))}
+        assert "title_id" in cols
+        row = conn.execute(
+            text("SELECT description, title_id FROM transactions")
+        ).fetchone()
+        assert row == ("ANTIGA", None)

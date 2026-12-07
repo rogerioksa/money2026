@@ -22,8 +22,8 @@ Legenda: ✅ tem · 🟡 parcial · ❌ não tem.
 |---|---|---|---|
 | CAR/CAP com vencimentos | ✅ | ✅ | — |
 | Anexos/comprovantes no lançamento | ✅ | ❌ | Média |
-| Clientes/fornecedores com histórico | ✅ | ✅ (favorecidos) | — |
-| Inadimplência por favorecido | ✅ | ✅ | — |
+| Clientes/fornecedores com histórico | ✅ | ❌ | Baixa |
+| Inadimplência por favorecido | ✅ | ❌ | Baixa |
 | Boletos/carnês com baixa automática | ✅ | ❌ | Baixa |
 | Proposta comercial → conta a receber | ✅ | ❌ | Baixa |
 | Emissão de NFS-e | ✅ | ❌ | Baixa (fora do escopo) |

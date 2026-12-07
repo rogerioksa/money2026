@@ -193,4 +193,4 @@ def test_title_suggest_link_falls_back_to_transactions(client):
 
     body = client.get("/api/titles/suggest-link?description=ALUGUEL").get_json()
     assert body["category_id"] == cat["id"]
-    assert body["favorecido_id"] is None
+    assert "favorecido_id" not in body

@@ -6,6 +6,7 @@ from flask import Blueprint, jsonify, request
 
 from money99.api._common import error, get_repo
 from money99.domain.transaction import Split, Transaction
+from money99.services import titles as titles_service
 
 bp = Blueprint("transactions", __name__, url_prefix="/api/transactions")
 
@@ -27,6 +28,7 @@ def _serialize(txn: Transaction) -> dict:
         "notes": txn.notes,
         "reconciled": txn.reconciled,
         "doc_issued": txn.doc_issued,
+        "title_id": txn.title_id,
     }
 
 
@@ -100,16 +102,23 @@ def update_transaction(txn_id: int):
     payload = request.get_json(silent=True) or {}
     repo = get_repo()
     try:
-        repo.get_transaction(txn_id)
+        existing = repo.get_transaction(txn_id)
     except LookupError as exc:
         return error(str(exc), 404)
     try:
         txn = _parse_payload(payload)
         txn.id = txn_id
+        # O vínculo com título só muda pelos endpoints de baixa/desvínculo.
+        txn.title_id = existing.title_id
+        if existing.title_id is not None:
+            txn.reconciled = True
+        titles_service.adjust_linked_transaction(repo, existing, txn)
         updated = repo.update_transaction(txn)
     except LookupError as exc:  # conta/categoria referenciada não existe
+        repo.session.rollback()
         return error(str(exc))
     except (ValueError, TypeError) as exc:
+        repo.session.rollback()
         return error(str(exc))
     return jsonify(_serialize(updated))
 
@@ -125,10 +134,45 @@ def suggest_link():
 def delete_transaction(txn_id: int):
     repo = get_repo()
     try:
+        # Excluir um lançamento vinculado devolve o título ao saldo em aberto.
+        titles_service.unsettle_transaction(repo, txn_id)
         repo.delete_transaction(txn_id)
     except LookupError as exc:
+        repo.session.rollback()
         return error(str(exc), 404)
     return jsonify({"ok": True})
+
+
+@bp.post("/<int:txn_id>/settle")
+def settle_transaction(txn_id: int):
+    """Baixa um título usando uma transação já existente (ex.: importada)."""
+    payload = request.get_json(silent=True) or {}
+    repo = get_repo()
+    try:
+        title_id = int(payload.get("title_id"))
+    except (TypeError, ValueError):
+        return error("título inválido")
+    try:
+        titles_service.settle_title(repo, title_id, txn_id)
+    except LookupError as exc:
+        repo.session.rollback()
+        return error(str(exc), 404)
+    except (ValueError, TypeError) as exc:
+        repo.session.rollback()
+        return error(str(exc))
+    return jsonify({"ok": True, "title_id": title_id})
+
+
+@bp.post("/<int:txn_id>/unsettle")
+def unsettle_transaction(txn_id: int):
+    """Desfaz a baixa de um título vinculado à transação."""
+    repo = get_repo()
+    try:
+        title = titles_service.unsettle_transaction(repo, txn_id)
+    except LookupError as exc:
+        repo.session.rollback()
+        return error(str(exc), 404)
+    return jsonify({"ok": True, "title_id": title.id if title else None})
 
 
 @bp.post("/<int:txn_id>/reconcile")

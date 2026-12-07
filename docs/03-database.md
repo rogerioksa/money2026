@@ -17,10 +17,23 @@ do schema em `PRAGMA user_version`.
   `available = saldo + limite` em todas as contas.
 - **categories** — `id, profile_id, name, kind (income|expense), parent_id`.
 - **transactions** — `id, profile_id, date (ISO), description, account_id, amount
-  (centavos), category_id, transfer_account_id, notes, reconciled, doc_issued`.
-  `doc_issued` (MEI) indica venda com documento fiscal (PJ).
+  (centavos), category_id, transfer_account_id, notes, reconciled, doc_issued,
+  cost_center_id, title_id`.
+  `doc_issued` (MEI) indica venda com documento fiscal (PJ). `title_id` aponta
+  para o título (CAR/CAP) baixado por esta transação na conciliação; `NULL` quando
+  não há vínculo. Várias transações podem baixar o mesmo título (baixas
+  parciais); excluir o título/série desvincula as transações.
 - **splits** — `id, transaction_id, category_id, amount`.
 - **budgets** — `id, profile_id, year, month, category_id, planned`.
+- **titles** — `id, profile_id, type (receivable|payable), description, amount
+  (centavos), due_date (ISO), status (open|partial|paid|cancelled), account_id,
+  category_id, cost_center_id, favorecido, favorecido_id, notes, paid_date,
+  paid_amount`. Séries recorrentes acrescentam `recurrence_id` (identifica a
+  série), `recurrence_kind` (consortium|financing|subscription|rent|other),
+  `recurrence_interval` (weekly|biweekly|monthly|bimonthly|quarterly|semiannual|
+  annual), `installment_no` e `installment_total`. Títulos avulsos usam
+  `recurrence_id = ""`, `installment_no = 1` e `installment_total = 1`; índice
+  `ix_titles_recurrence_id` apoia a listagem/exclusão da série.
 - **users** — `id, username (único), password_hash, salt`. Senha nunca em claro
   (PBKDF2-SHA256, `services/auth.py`).
 - **purpose_cycles** — `id, profile_id, text, reason, start_date (ISO),
@@ -71,11 +84,15 @@ Na inicialização do EXE, `create_app()` chama `db/session.prepare_database()`:
 `db/session._migrate()` compara as colunas esperadas com as existentes via
 `inspect()` e faz `ALTER TABLE ... ADD COLUMN` das que faltarem — nunca apaga
 dados; colunas numéricas/booleanas novas também recebem backfill de `NULL`
-(`credit_limit`, `activity`, `doc_issued`). Coberto por
+(`credit_limit`, `activity`, `doc_issued`; em `titles`, `installment_no` e
+`installment_total` recebem `1` e os campos de recorrência recebem `""`).
+Coberto por
 `tests/test_db.py::test_legacy_migration_adds_missing_column`,
 `::test_legacy_migration_adds_credit_limit`,
 `::test_migration_adds_mei_columns`,
-`::test_legacy_database_gets_purpose_tables` e
+`::test_legacy_database_gets_purpose_tables`,
+`::test_legacy_migration_adds_title_cost_center`,
+`::test_migration_adds_transaction_title_link` e
 `::test_prepare_database_backs_up_legacy_and_sets_version`.
 
 ## Seed

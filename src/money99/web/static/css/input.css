@@ -295,6 +295,36 @@
     @apply mx-auto w-full max-w-7xl px-4 py-5;
   }
 
+  .titles-summary {
+    @apply mb-3 flex flex-wrap items-center gap-4 text-sm;
+  }
+
+  .titles-toolbar {
+    @apply mb-2 flex flex-wrap items-center gap-3 text-sm;
+  }
+
+  .titles-toolbar select {
+    @apply ml-1 rounded-md border px-2 py-1 text-sm;
+    background-color: var(--money-field-bg);
+    border-color: var(--money-border);
+    color: var(--money-fg);
+  }
+
+  .inline-form {
+    @apply my-3 rounded-lg border px-3 py-2;
+    border-color: var(--money-border);
+    background-color: var(--money-surface);
+  }
+
+  .inline-form summary {
+    @apply cursor-pointer text-sm font-semibold;
+    color: var(--money-accent);
+  }
+
+  .inline-form form {
+    @apply mt-3;
+  }
+
   .theme-preview {
     @apply rounded-lg border px-3 py-2 text-sm;
     background-color: var(--money-surface);
@@ -341,6 +371,22 @@
     width: 100%;
   }
 
+  .grid tbody tr[hidden] {
+    display: none;
+  }
+
+  .grid tbody td[colspan] {
+    grid-column: 1 / -1;
+  }
+
+  #titles-table thead tr,
+  #titles-table tbody tr {
+    grid-template-columns:
+      minmax(92px, 0.9fr) minmax(140px, 2.2fr) minmax(90px, 1.1fr)
+      minmax(92px, 1fr) minmax(96px, 1fr) minmax(100px, 1.1fr)
+      minmax(210px, 1.7fr);
+  }
+
   .grid th,
   .grid td {
     @apply border-b px-2.5 py-1.5 text-left;
@@ -350,7 +396,7 @@
     vertical-align: middle;
     min-width: 0;
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: flex-start;
   }
 
@@ -483,6 +529,16 @@
 
   .form-row.form-flex label.check input {
     width: auto;
+  }
+
+  .title-recurrence-hint {
+    flex: 1 1 100%;
+    margin: 0;
+  }
+
+  .form-row label[hidden],
+  .form-row .title-recurrence-hint[hidden] {
+    display: none;
   }
 
   .field-with-button {
@@ -817,8 +873,89 @@
     @apply mt-0.5 block text-xs text-amber-700;
   }
 
+  .txn-titles-open {
+    @apply mt-0.5 block text-xs text-slate-600;
+  }
+
+  .txn-table tbody tr.title-row {
+    background-color: color-mix(in srgb, var(--money-accent-soft) 65%, white);
+  }
+
+  .title-kind {
+    @apply mr-1 inline-block rounded px-1 text-[10px] font-bold uppercase tracking-wide;
+  }
+
+  .title-kind.neg {
+    @apply bg-red-100 text-red-700;
+  }
+
+  .title-kind.pos {
+    @apply bg-emerald-100 text-emerald-700;
+  }
+
+  .badge.title-link {
+    @apply bg-emerald-100 text-emerald-800;
+  }
+
+  .title-link-inline {
+    @apply flex flex-wrap items-center gap-2 px-2 py-1 text-sm;
+  }
+
+  .title-link-inline select {
+    @apply min-w-[260px] rounded-md border border-stone-300 bg-white px-2 py-1 text-xs;
+  }
+
   .txn-form-new {
     @apply border-t-0;
+  }
+
+  .flow-tabs {
+    @apply mb-4 flex flex-wrap items-stretch gap-2 rounded-xl border p-2;
+    background-color: var(--money-surface);
+    border-color: var(--money-border);
+  }
+
+  .flow-title {
+    @apply flex items-center px-2 text-sm font-semibold;
+    color: var(--money-fg);
+  }
+
+  .flow-tab {
+    @apply flex flex-1 items-center gap-2 rounded-lg border px-3 py-2 text-sm transition;
+    min-width: 170px;
+    border-color: transparent;
+    color: var(--money-muted);
+  }
+
+  .flow-tab:hover {
+    background-color: var(--money-accent-soft);
+    color: var(--money-fg);
+  }
+
+  .flow-tab.active {
+    border-color: var(--money-accent);
+    background-color: var(--money-accent-soft);
+    color: var(--money-fg);
+  }
+
+  .flow-step {
+    @apply flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold;
+    border: 1px solid currentColor;
+  }
+
+  .flow-tab.active .flow-step {
+    border-color: var(--money-accent);
+    background-color: var(--money-accent);
+    color: #fff;
+  }
+
+  .flow-tab-text {
+    @apply flex flex-col leading-tight;
+  }
+
+  .flow-tab-text small {
+    @apply text-[11px] font-normal;
+    opacity: 0.75;
   }
 
   .cards {

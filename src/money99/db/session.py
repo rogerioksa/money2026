@@ -28,7 +28,7 @@ DEFAULT_CATEGORIES = [
 
 # Versão lógica do schema. Incrementar quando houver migração que exija backup
 # mesmo sem colunas novas (ex.: backfill de dados).
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 BACKUP_PREFIX = "money99-"
 
 _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
@@ -69,6 +69,7 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("reconciled", "BOOLEAN"),
         ("doc_issued", "BOOLEAN"),
         ("cost_center_id", "INTEGER"),
+        ("title_id", "INTEGER"),
     ],
     "splits": [
         ("transaction_id", "INTEGER"),
@@ -98,6 +99,11 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("notes", "TEXT"),
         ("paid_date", "VARCHAR(10)"),
         ("paid_amount", "INTEGER"),
+        ("recurrence_id", "VARCHAR(32)"),
+        ("recurrence_kind", "VARCHAR(20)"),
+        ("recurrence_interval", "VARCHAR(12)"),
+        ("installment_no", "INTEGER"),
+        ("installment_total", "INTEGER"),
     ],
     "favorecidos": [
         ("profile_id", "INTEGER"),
@@ -400,6 +406,26 @@ def _migrate(engine: Engine) -> None:
             ))
             conn.execute(text(
                 "UPDATE titles SET paid_amount = 0 WHERE paid_amount IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE titles SET recurrence_id = '' WHERE recurrence_id IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE titles SET recurrence_kind = '' WHERE recurrence_kind IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE titles SET recurrence_interval = ''"
+                " WHERE recurrence_interval IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE titles SET installment_no = 1 WHERE installment_no IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE titles SET installment_total = 1 WHERE installment_total IS NULL"
+            ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_titles_recurrence_id"
+                " ON titles (recurrence_id)"
             ))
         if inspector.has_table("annual_budgets"):
             conn.execute(text(

@@ -29,6 +29,10 @@ O projeto foi refinado para uso desktop com foco em produtividade e segurança:
 - confirmação em ações destrutivas e feedback visual de carregamento
 - ajustes de contraste e visibilidade para navegação acessível
 - conciliação em massa no Extrato (conciliar/desfazer itens visíveis)
+- contas a pagar/receber com séries recorrentes (consórcio, financiamento,
+  assinatura, aluguel ou outro), cada parcela com vencimento próprio
+- MEI com relatório anual de faturamento, despesas, lucro, fluxo de caixa e
+  limite anual, com PDF do mês e do ano
 - páginas de impressão com margens reduzidas para relatório e MEI
 - textos de cadastro exibidos e gravados em MAIÚSCULAS (normalização na borda)
 - corretor ortográfico pt-BR offline (Hunspell/WASM) nos campos de texto, com

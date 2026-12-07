@@ -32,6 +32,7 @@ class Transaction:
     notes: str = ""
     reconciled: bool = False
     doc_issued: bool = False  # MEI: venda com documento fiscal (PJ)
+    title_id: int | None = None  # título (CAR/CAP) baixado por esta transação
     id: int | None = field(default=None, compare=False)
 
     def validate(self) -> None:

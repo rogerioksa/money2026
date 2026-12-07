@@ -181,7 +181,7 @@ def _build_suggestions(
             f"{count} {_plural(count, 'título vencido', 'títulos vencidos')}",
             f"{format_brl(titles['overdue_amount'], with_symbol=True)} em atraso. "
             "Quite ou renegocie para evitar juros e multas.",
-            "#/carcap",
+            "#/extrato?secao=titulos",
             "Ver títulos vencidos",
         ))
 
@@ -218,7 +218,7 @@ def _build_suggestions(
             f"{len(overruns)} "
             f"{_plural(len(overruns), 'orçamento estourado', 'orçamentos estourados')}",
             f"{format_brl(total_over, with_symbol=True)} acima do planejado em {names}.",
-            "#/orcamento",
+            "#/relatorios?secao=orcamento",
             "Revisar orçamento",
         ))
 
@@ -268,7 +268,7 @@ def _build_suggestions(
             "Poupança abaixo da meta",
             f"Você guardou {savings_rate}% das receitas do mês. "
             "Uma reserva de 10% ou mais dá mais fôlego financeiro.",
-            "#/orcamento",
+            "#/relatorios?secao=orcamento",
             "Planejar o mês",
         ))
 
@@ -279,7 +279,7 @@ def _build_suggestions(
             f"{count} {_plural(count, 'título vence', 'títulos vencem')} em 7 dias",
             f"Somam {format_brl(titles['upcoming_amount'], with_symbol=True)} "
             "em contas a pagar e a receber.",
-            "#/carcap",
+            "#/extrato?secao=titulos",
             "Ver próximos vencimentos",
         ))
 

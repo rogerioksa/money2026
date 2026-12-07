@@ -75,13 +75,20 @@ botão **Buscar** ao lado do CNPJ na tela de perfis.
 
 | Método | Rota | Descrição |
 |---|---|---|
-| GET | `/api/mei/report?year` | Faturamento mensal, despesas, lucro e uso do limite anual. |
+| GET | `/api/mei/report?year` | Faturamento mensal, despesas, lucro, fluxo de caixa e uso do limite anual. |
 | GET | `/api/mei/caderno?year&month` | Dados mensais no formato do **Caderno do MEI** (receitas brutas por documento fiscal, vendas, despesas, resumo diário e lucro). |
-| GET | `/api/mei/period?start&end` | Totais de receitas/despesas/resultado no período. |
+| GET | `/api/mei/period?start&end` | Totais de receitas/despesas e fluxo de caixa no período. |
+
+`/api/mei/report` retorna, por mês, `revenue`/`expense`/`result` (base do MEI,
+somente categorias `income`/`expense`) e `inflow`/`outflow`/`net`/`cumulative`
+(fluxo financeiro real, incluindo lançamentos sem categoria, exceto
+transferências). Os totais incluem `inflow_total`, `outflow_total` e
+`net_total`.
 
 `GET /reports/mei?year=&month=` renderiza o Caderno do MEI do mês (Relatório
 Mensal das Receitas Brutas + controle mensal) em HTML para impressão/PDF. Sem
-`month`, mostra o resumo anual.
+`month`, mostra o resumo anual com faturamento, fluxo de caixa e limite anual.
+A tela do MEI oferece **Gerar PDF do mês** e **Gerar PDF do ano**.
 
 ## Contas — `/api/accounts`
 
@@ -121,13 +128,24 @@ invertido na conta de destino) e não é somado ao saldo.
 | GET | `/api/transactions?account_id&category_id&start&end&reconciled` | Lista/filtra. |
 | POST | `/api/transactions` | Cria (valida invariantes). |
 | PUT | `/api/transactions/<id>` | Atualiza. |
-| DELETE | `/api/transactions/<id>` | Exclui. |
+| DELETE | `/api/transactions/<id>` | Exclui (reabre o título vinculado, se houver). |
 | POST | `/api/transactions/<id>/reconcile` | `{reconciled: bool}`. |
+| POST | `/api/transactions/<id>/settle` | `{title_id}` → baixa o título com esta transação. |
+| POST | `/api/transactions/<id>/unsettle` | Desfaz o vínculo e reabre o título. |
 
-Campos aceitos/retornados incluem `notes`, `reconciled` e `doc_issued` (MEI:
-documento fiscal emitido — venda para PJ; usado nas linhas do Caderno do MEI).
-A SPA usa esse endpoint tanto na conciliação individual (checkbox) quanto nas
-ações em massa para os lançamentos visíveis no Extrato.
+Campos aceitos/retornados incluem `notes`, `reconciled`, `doc_issued` (MEI:
+documento fiscal emitido — venda para PJ; usado nas linhas do Caderno do MEI) e
+`title_id` (título baixado pela transação, ou `null`). A SPA usa esse endpoint
+tanto na conciliação individual (checkbox) quanto nas ações em massa para os
+lançamentos visíveis no Extrato.
+
+**Baixa por conciliação:** `POST /api/transactions/<id>/settle` vincula uma
+transação já existente (tipicamente importada) a um título em aberto/parcial,
+marca a transação como conciliada e atualiza `paid_amount`/`status` do título —
+sem criar lançamento novo. O sinal precisa bater com o tipo (a pagar = saída,
+a receber = entrada) e o valor não pode exceder o saldo em aberto. Baixas
+parciais usam várias transações; desvincular ou excluir a transação devolve o
+valor ao título. Editar uma transação vinculada mantém o título coerente.
 
 ## Orçamentos — `/api/budgets`
 
@@ -151,7 +169,6 @@ ações em massa para os lançamentos visíveis no Extrato.
 | GET | `/api/reports/income-statement?start&end` | DRE simplificado. |
 | GET | `/api/reports/by-cost-center?start&end` | Totais por centro de custo. |
 | GET | `/api/reports/by-account?start&end` | Totais por conta. |
-| GET | `/api/reports/delinquency` | Inadimplência por favorecido. |
 
 `dashboard` retorna `accounts` (cada uma com `balance` até hoje, `future`,
 `credit_limit` e `available`), `assets_total`, `net_worth` e `credit`
@@ -192,15 +209,6 @@ validam o arquivo (`integrity_check` + tabelas obrigatórias) e limpam a sessão
 a SPA redireciona para `/login` (reset volta ao setup inicial). Backups antigos
 são mantidos.
 
-## Favorecidos — `/api/favorecidos`
-
-| Método | Rota | Descrição |
-|---|---|---|
-| GET | `/api/favorecidos[?active_only=1]` | Lista favorecidos. |
-| POST | `/api/favorecidos` | Cria favorecido. |
-| PUT | `/api/favorecidos/<id>` | Atualiza. |
-| DELETE | `/api/favorecidos/<id>` | Exclui. |
-
 ## Centros de custo — `/api/cost-centers`
 
 | Método | Rota | Descrição |
@@ -215,11 +223,47 @@ são mantidos.
 | Método | Rota | Descrição |
 |---|---|---|
 | GET | `/api/titles[?type&status]` | Lista títulos. |
-| POST | `/api/titles` | Cria título. |
+| POST | `/api/titles` | Cria título avulso. |
+| POST | `/api/titles/series` | Cria uma série de parcelas recorrentes. |
 | PUT | `/api/titles/<id>` | Atualiza. |
-| DELETE | `/api/titles/<id>` | Exclui. |
+| DELETE | `/api/titles/<id>` | Exclui (desvincula transações). |
+| DELETE | `/api/titles/series/<recurrence_id>` | Exclui as parcelas em aberto da série. |
 | POST | `/api/titles/<id>/pay` | Baixa (parcial ou total). |
 | GET | `/api/titles/alerts` | Vencidos e vencendo em 7 dias. |
+| GET | `/api/titles/candidates?account_id&amount&date` | Títulos em aberto/parciais compatíveis com uma transação. |
+
+`GET /api/titles/candidates` alimenta a conciliação no Extrato: filtra títulos
+`open`/`partial` pelo tipo inferido do sinal de `amount`, pela conta (ou títulos
+sem conta) e ordena por valor exato e vencimento mais próximo. Cada item inclui
+`remaining` (saldo em aberto).
+
+Títulos em aberto/parciais também aparecem no Extrato como `previsto`, dentro do
+dia do vencimento; títulos pagos ou cancelados não aparecem (já existe a
+transação correspondente).
+
+**Séries recorrentes** (consórcio, financiamento, assinatura, aluguel ou outro
+pagamento recorrente) são materializadas: cada parcela vira um título próprio,
+com vencimento e valor, agrupado por `recurrence_id`.
+
+`POST /api/titles/series` aceita o mesmo payload de `POST /api/titles` mais:
+
+| Campo | Descrição |
+|---|---|
+| `recurrence_kind` | `consortium`, `financing`, `subscription`, `rent` ou `other`. |
+| `interval` | `weekly`, `biweekly`, `monthly`, `bimonthly`, `quarterly`, `semiannual` ou `annual`. |
+| `installments` | Número de parcelas (2 a 600). |
+
+Resposta `201`: `{recurrence_id, items: [...]}`. Os títulos passam a expor
+`recurrence_id`, `recurrence_kind`, `recurrence_interval`, `installment_no` e
+`installment_total`; títulos avulsos usam `""`, `""`, `""`, `1` e `1`.
+
+Vencimentos mensais preservam o dia e são limitados ao último dia do mês
+(31/01 → 28/02 → 31/03). A baixa de uma parcela com `account_id` gera a
+transação com descrição `DESCRICAO (PARCELA N/TOTAL)`, já vinculada ao título
+(`title_id`) e conciliada; sem conta, apenas `paid_amount`/`status` do título são
+atualizados. `DELETE /api/titles/series/<recurrence_id>` remove apenas parcelas
+`open`/`cancelled` e preserva `paid`/`partial` (histórico), desvinculando
+transações das parcelas removidas; retorna `{ok, deleted, kept}`.
 
 ## Importação — `/api/import`
 

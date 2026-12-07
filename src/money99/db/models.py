@@ -67,6 +67,7 @@ class TransactionRow(Base):
     reconciled: Mapped[bool] = mapped_column(Boolean, default=False)
     doc_issued: Mapped[bool] = mapped_column(Boolean, default=False)  # MEI: NF emitida
     cost_center_id: Mapped[int | None] = mapped_column(ForeignKey("cost_centers.id"), nullable=True)
+    title_id: Mapped[int | None] = mapped_column(ForeignKey("titles.id"), nullable=True)
 
     splits: Mapped[list[SplitRow]] = relationship(
         back_populates="transaction", cascade="all, delete-orphan"
@@ -101,6 +102,7 @@ class FavorecidoRow(Base):
 
 class TitleRow(Base):
     __tablename__ = "titles"
+    __table_args__ = (Index("ix_titles_recurrence_id", "recurrence_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
@@ -119,6 +121,12 @@ class TitleRow(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     paid_date: Mapped[str] = mapped_column(String(10), default="")
     paid_amount: Mapped[int] = mapped_column(Integer, default=0)
+    # Série de parcelas (consórcio, financiamento, assinatura, aluguel etc.).
+    recurrence_id: Mapped[str] = mapped_column(String(32), default="")
+    recurrence_kind: Mapped[str] = mapped_column(String(20), default="")
+    recurrence_interval: Mapped[str] = mapped_column(String(12), default="")
+    installment_no: Mapped[int] = mapped_column(Integer, default=1)
+    installment_total: Mapped[int] = mapped_column(Integer, default=1)
 
 
 class CostCenterRow(Base):

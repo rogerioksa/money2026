@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from datetime import date
+from uuid import uuid4
 
 from flask import Blueprint, jsonify, request
 
 from money99.api._common import error, get_repo
-from money99.domain.title import Title
+from money99.domain.title import Title, TitleStatus, build_series
 from money99.domain.transaction import Transaction
+from money99.services import titles as titles_service
 
 bp = Blueprint("titles", __name__, url_prefix="/api/titles")
 
@@ -24,12 +26,61 @@ def _serialize(title):
         "account_id": title.account_id,
         "category_id": title.category_id,
         "cost_center_id": title.cost_center_id,
-        "favorecido": title.favorecido,
-        "favorecido_id": title.favorecido_id,
         "notes": title.notes,
         "paid_date": title.paid_date,
         "paid_amount": title.paid_amount,
+        "recurrence_id": title.recurrence_id,
+        "recurrence_kind": title.recurrence_kind,
+        "recurrence_interval": title.recurrence_interval,
+        "installment_no": title.installment_no,
+        "installment_total": title.installment_total,
     }
+
+
+def _clean_int(value) -> int | None:
+    if value is None or value == "":
+        return None
+    return int(value)
+
+
+def _title_from_payload(payload: dict, repo, existing: Title | None = None) -> Title:
+    """Monta e valida um título a partir do payload, resolvendo vínculos."""
+    base = existing
+
+    def pick(key, default):
+        return payload[key] if key in payload else default
+
+    title = Title(
+        id=base.id if base else None,
+        type=str(pick("type", base.type if base else "payable")),
+        description=str(pick("description", base.description if base else "")),
+        amount=int(pick("amount", base.amount if base else 0)),
+        due_date=str(pick("due_date", base.due_date if base else "")),
+        status=str(pick("status", base.status if base else TitleStatus.OPEN)),
+        account_id=_clean_int(pick("account_id", base.account_id if base else None)),
+        category_id=_clean_int(pick("category_id", base.category_id if base else None)),
+        cost_center_id=_clean_int(
+            pick("cost_center_id", base.cost_center_id if base else None)
+        ),
+        favorecido=base.favorecido if base else "",
+        favorecido_id=base.favorecido_id if base else None,
+        notes=str(pick("notes", base.notes if base else "") or ""),
+        paid_date=str(pick("paid_date", base.paid_date if base else "") or ""),
+        paid_amount=int(pick("paid_amount", base.paid_amount if base else 0) or 0),
+        recurrence_id=base.recurrence_id if base else "",
+        recurrence_kind=base.recurrence_kind if base else "",
+        recurrence_interval=base.recurrence_interval if base else "",
+        installment_no=base.installment_no if base else 1,
+        installment_total=base.installment_total if base else 1,
+    )
+
+    if title.account_id is not None:
+        repo.get_account(title.account_id)
+    if title.category_id is not None:
+        repo.get_category(title.category_id)
+    if title.cost_center_id is not None:
+        repo.get_cost_center(title.cost_center_id)
+    return title
 
 
 @bp.get("")
@@ -61,47 +112,45 @@ def suggest_title_link():
 def create_title():
     payload = request.get_json(silent=True) or {}
     repo = get_repo()
-    favorecido_id = payload.get("favorecido_id")
-    favorecido_name = str(payload.get("favorecido", "") or "")
-    if favorecido_id is not None:
-        try:
-            favorecido_id = int(favorecido_id)
-            fav = repo.get_favorecido(favorecido_id)
-            favorecido_name = fav.name
-        except (TypeError, ValueError, LookupError) as exc:
-            return error(str(exc), 404 if isinstance(exc, LookupError) else 400)
     try:
-        title = Title(
-            type=str(payload.get("type", "payable")),
-            description=str(payload.get("description", "")),
-            amount=int(payload.get("amount", 0)),
-            due_date=str(payload.get("due_date", "")),
-            account_id=payload.get("account_id"),
-            category_id=payload.get("category_id"),
-            cost_center_id=payload.get("cost_center_id"),
-            favorecido=favorecido_name,
-            favorecido_id=favorecido_id,
-            notes=str(payload.get("notes", "") or ""),
-        )
-        if title.account_id is not None:
-            title.account_id = int(title.account_id)
-        if title.category_id is not None:
-            title.category_id = int(title.category_id)
-        if title.cost_center_id is not None:
-            title.cost_center_id = int(title.cost_center_id)
-    except (TypeError, ValueError) as exc:
-        return error(str(exc))
-    try:
-        if title.account_id is not None:
-            repo.get_account(title.account_id)
-        if title.category_id is not None:
-            repo.get_category(title.category_id)
-        if title.cost_center_id is not None:
-            repo.get_cost_center(title.cost_center_id)
+        title = _title_from_payload(payload, repo)
     except LookupError as exc:
         return error(str(exc), 404)
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
     created = repo.add_title(title)
     return jsonify(_serialize(created)), 201
+
+
+@bp.post("/series")
+def create_title_series():
+    """Cria uma série de parcelas (consórcio, financiamento, assinatura etc.)."""
+    payload = request.get_json(silent=True) or {}
+    repo = get_repo()
+    try:
+        base = _title_from_payload(payload, repo)
+        interval = str(
+            payload.get("interval") or payload.get("recurrence_interval") or ""
+        )
+        count = int(payload.get("installments") or payload.get("count") or 0)
+        kind = str(payload.get("recurrence_kind") or payload.get("kind") or "")
+        items = build_series(
+            base,
+            interval=interval,
+            count=count,
+            recurrence_id=uuid4().hex,
+            kind=kind,
+        )
+    except LookupError as exc:
+        return error(str(exc), 404)
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+
+    created = [repo.add_title(item) for item in items]
+    return jsonify({
+        "recurrence_id": created[0].recurrence_id,
+        "items": [_serialize(t) for t in created],
+    }), 201
 
 
 @bp.put("/<int:title_id>")
@@ -110,55 +159,61 @@ def update_title(title_id: int):
     repo = get_repo()
     try:
         existing = repo.get_title(title_id)
-    except LookupError as exc:
-        return error(str(exc), 404)
-    favorecido_id = payload.get("favorecido_id", existing.favorecido_id)
-    favorecido_name = str(payload.get("favorecido", existing.favorecido) or "")
-    if favorecido_id is not None and favorecido_id != existing.favorecido_id:
-        favorecido_id = int(favorecido_id)
-        try:
-            fav = repo.get_favorecido(favorecido_id)
-            favorecido_name = fav.name
-        except LookupError as exc:
-            return error(str(exc), 404)
-    elif favorecido_id is None:
-        favorecido_name = str(payload.get("favorecido", existing.favorecido) or "")
-    title = Title(
-        id=title_id,
-        type=str(payload.get("type", existing.type)),
-        description=str(payload.get("description", existing.description)),
-        amount=int(payload.get("amount", existing.amount)),
-        due_date=str(payload.get("due_date", existing.due_date)),
-        status=str(payload.get("status", existing.status)),
-        account_id=payload.get("account_id", existing.account_id),
-        category_id=payload.get("category_id", existing.category_id),
-        cost_center_id=payload.get("cost_center_id", existing.cost_center_id),
-        favorecido=favorecido_name,
-        favorecido_id=favorecido_id,
-        notes=str(payload.get("notes", existing.notes) or ""),
-        paid_date=str(payload.get("paid_date", existing.paid_date) or ""),
-        paid_amount=int(payload.get("paid_amount", existing.paid_amount) or 0),
-    )
-    if title.account_id is not None:
-        title.account_id = int(title.account_id)
-    if title.category_id is not None:
-        title.category_id = int(title.category_id)
-    if title.cost_center_id is not None:
-        title.cost_center_id = int(title.cost_center_id)
-    try:
-        if title.account_id is not None:
-            repo.get_account(title.account_id)
-        if title.category_id is not None:
-            repo.get_category(title.category_id)
-        if title.cost_center_id is not None:
-            repo.get_cost_center(title.cost_center_id)
-    except LookupError as exc:
-        return error(str(exc), 404)
-    try:
+        title = _title_from_payload(payload, repo, existing)
         updated = repo.update_title(title)
-    except (ValueError, TypeError) as exc:
+    except LookupError as exc:
+        return error(str(exc), 404)
+    except (TypeError, ValueError) as exc:
         return error(str(exc))
     return jsonify(_serialize(updated))
+
+
+@bp.get("/candidates")
+def title_candidates():
+    """Títulos em aberto/parciais compatíveis com uma transação.
+
+    Usado na conciliação: a transação importada abate o título sem duplicar
+    lançamento. Títulos com valor exato e vencimento próximo vêm primeiro.
+    """
+    repo = get_repo()
+    account_id = request.args.get("account_id", type=int)
+    amount = request.args.get("amount", type=int)
+    reference = request.args.get("date", "")
+    wanted_type = None
+    if amount:
+        wanted_type = "payable" if amount < 0 else "receivable"
+
+    def due_distance(due: str) -> int:
+        try:
+            return abs((date.fromisoformat(due) - date.fromisoformat(reference)).days)
+        except (TypeError, ValueError):
+            return 9999
+
+    candidates = []
+    for title in repo.list_titles():
+        if title.status not in (TitleStatus.OPEN, TitleStatus.PARTIAL):
+            continue
+        if wanted_type and title.type != wanted_type:
+            continue
+        if account_id is not None and title.account_id not in (None, account_id):
+            continue
+        pending = titles_service.remaining_amount(title)
+        if pending <= 0:
+            continue
+        exact = amount is not None and pending == abs(amount)
+        candidates.append((
+            not exact,
+            due_distance(title.due_date),
+            title.due_date,
+            title.id,
+            title,
+            pending,
+        ))
+    candidates.sort(key=lambda item: item[:4])
+    return jsonify([
+        {**_serialize(title), "remaining": pending}
+        for _, _, _, _, title, pending in candidates[:50]
+    ])
 
 
 @bp.post("/<int:title_id>/pay")
@@ -192,27 +247,34 @@ def pay_title(title_id: int):
     try:
         if account_id is not None:
             amount = pay_amount if title.type == "receivable" else -pay_amount
-            repo.add_transaction(Transaction(
+            if title.installment_total > 1:
+                description = (
+                    f"{title.description} "
+                    f"(parcela {title.installment_no}/{title.installment_total})"
+                )
+            else:
+                description = f"{title.description} (título)"
+            created = repo.add_transaction(Transaction(
                 date=paid_date,
-                description=f"{title.description} (título)",
+                description=description,
                 account_id=account_id,
                 amount=amount,
                 category_id=title.category_id,
                 cost_center_id=title.cost_center_id,
             ))
+            # A baixa usa o mesmo caminho da conciliação: transação + vínculo.
+            updated, _ = titles_service.settle_title(repo, title_id, created.id)
+        else:
+            paid = title.paid_amount + pay_amount
+            title.paid_amount = min(title.amount, paid)
+            title.paid_date = paid_date
+            title.status = (
+                TitleStatus.PAID if title.paid_amount >= title.amount
+                else TitleStatus.PARTIAL
+            )
+            updated = repo.update_title(title)
     except (ValueError, TypeError, LookupError) as exc:
-        return error(str(exc))
-    title.paid_amount = title.paid_amount + pay_amount
-    title.paid_date = paid_date
-    if title.paid_amount >= title.amount:
-        title.status = "paid"
-        title.paid_amount = title.amount
-    else:
-        title.status = "partial"
-    title.account_id = account_id if account_id is not None else title.account_id
-    try:
-        updated = repo.update_title(title)
-    except (ValueError, TypeError) as exc:
+        repo.session.rollback()
         return error(str(exc))
     return jsonify(_serialize(updated))
 
@@ -236,6 +298,18 @@ def _add_days(iso: str, days: int) -> str:
 
     y, m, d = (int(x) for x in iso.split("-"))
     return (date(y, m, d) + timedelta(days=days)).isoformat()
+
+
+@bp.delete("/series/<recurrence_id>")
+def delete_title_series(recurrence_id: str):
+    repo = get_repo()
+    try:
+        result = repo.delete_title_series(recurrence_id)
+    except LookupError as exc:
+        return error(str(exc), 404)
+    except ValueError as exc:
+        return error(str(exc))
+    return jsonify({"ok": True, **result})
 
 
 @bp.delete("/<int:title_id>")

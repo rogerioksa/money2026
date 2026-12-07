@@ -98,25 +98,63 @@ def _txn_amounts(repo) -> tuple[dict[str, dict[str, int]], dict[str, dict]]:
     return months, cat_kind
 
 
+def _cash_flow(repo) -> dict[str, dict[str, int]]:
+    """Entradas/saídas por mês de todas as transações, exceto transferências.
+
+    Diferente de `_txn_amounts`, inclui lançamentos sem categoria: é o fluxo
+    financeiro efetivo que passou pelas contas do perfil.
+    """
+    flow: dict[str, dict[str, int]] = {}
+    for txn in repo.list_transactions():
+        if txn.transfer_account_id is not None:
+            continue
+        bucket = flow.setdefault(txn.date[:7], {"inflow": 0, "outflow": 0})
+        if txn.amount >= 0:
+            bucket["inflow"] += txn.amount
+        else:
+            bucket["outflow"] += -txn.amount
+    return flow
+
+
 def monthly_report(repo, year: int) -> dict:
-    """Relatório MEI do ano: linhas mensais + totais + uso do limite anual."""
+    """Relatório MEI do ano: linhas mensais, fluxo de caixa e limite anual.
+
+    `revenue`/`expense` seguem apenas categorias de receita/despesa (base do
+    MEI). `inflow`/`outflow`/`net` mostram o fluxo financeiro real do mês,
+    incluindo lançamentos ainda sem categoria.
+    """
     months, _ = _txn_amounts(repo)
+    cash = _cash_flow(repo)
     lines = []
     revenue_total = 0
     expense_total = 0
+    inflow_total = 0
+    outflow_total = 0
+    cumulative = 0
     for month in range(1, 13):
         key = f"{year}-{month:02d}"
         bucket = months.get(key, {"revenue": 0, "expense": 0})
+        cash_bucket = cash.get(key, {"inflow": 0, "outflow": 0})
         revenue = bucket["revenue"]
         expense = bucket["expense"]
+        inflow = cash_bucket["inflow"]
+        outflow = cash_bucket["outflow"]
+        net = inflow - outflow
         revenue_total += revenue
         expense_total += expense
+        inflow_total += inflow
+        outflow_total += outflow
+        cumulative += net
         lines.append({
             "month": month,
             "key": key,
             "revenue": revenue,
             "expense": expense,
             "result": revenue - expense,
+            "inflow": inflow,
+            "outflow": outflow,
+            "net": net,
+            "cumulative": cumulative,
         })
 
     profile = repo.get_profile(repo.profile_id) if repo.profile_id else None
@@ -128,6 +166,9 @@ def monthly_report(repo, year: int) -> dict:
         "revenue_total": revenue_total,
         "expense_total": expense_total,
         "result_total": revenue_total - expense_total,
+        "inflow_total": inflow_total,
+        "outflow_total": outflow_total,
+        "net_total": inflow_total - outflow_total,
         "annual_limit": annual_limit,
         "limit_used_pct": used_pct,
         "limit_remaining": annual_limit - revenue_total,
@@ -260,10 +301,13 @@ def monthly_caderno(repo, year: int, month: int) -> dict:
 
 
 def period_report(repo, start: str, end: str) -> dict:
-    """Totais de receitas/despesas/resultado num período arbitrário."""
+    """Totais de receitas/despesas e fluxo de caixa num período arbitrário."""
     months, _ = _txn_amounts(repo)
+    cash = _cash_flow(repo)
     revenue = 0
     expense = 0
+    inflow = 0
+    outflow = 0
     for key, bucket in months.items():
         first = f"{key}-01"
         last = f"{key}-31"
@@ -271,10 +315,20 @@ def period_report(repo, start: str, end: str) -> dict:
             continue
         revenue += bucket["revenue"]
         expense += bucket["expense"]
+    for key, bucket in cash.items():
+        first = f"{key}-01"
+        last = f"{key}-31"
+        if last < start or first > end:
+            continue
+        inflow += bucket["inflow"]
+        outflow += bucket["outflow"]
     return {
         "start": start,
         "end": end,
         "revenue": revenue,
         "expense": expense,
         "result": revenue - expense,
+        "inflow": inflow,
+        "outflow": outflow,
+        "net": inflow - outflow,
     }

@@ -33,15 +33,32 @@ webview_pack.spec                 # build do Money2026.exe
 
 ## Telas (SPA, hash-routes)
 
-- `#/contas` — CRUD de contas com saldo.
+- `#/painel` — resumo enxuto do mês (receitas, despesas, resultado e poupança),
+  posição atual (saldos, patrimônio, títulos, futuros e crédito) e, lado a
+  lado, sugestões priorizadas ("Precisa de atenção") e Propósito 90 dias.
+- `#/movimentacao` — menu único do fluxo financeiro, com etapas em abas no
+  topo da tela: **1 Conta → 2 Extrato → 3 Importar**. A rota abre o Extrato;
+  as etapas mantêm as rotas `#/contas`, `#/extrato?conta=…` e `#/importar`.
+- `#/contas` — CRUD de contas com saldo (etapa 1 de Movimentação).
 - `#/extrato` — transações com filtros, lançamento rápido e conciliação
-  (individual e em massa para itens visíveis).
-- `#/orcamento` — planejado × realizado por categoria/mês.
-- `#/relatorios` — gastos por categoria, patrimônio líquido, fluxo de caixa (canvas).
-- `#/importar` — preview e importação de extrato QIF/OFX.
-- `#/carcap` — contas a pagar/receber (CAR/CAP).
-- `#/favorecidos` — clientes/fornecedores.
-- `#/centros` — centros de custo.
+  (individual e em massa para itens visíveis). Títulos a pagar/receber em
+  aberto ou parciais aparecem **na mesma lista**, dentro do dia do vencimento e
+  marcados como `previsto` (não somam no saldo). Um lançamento importado pode
+  ser vinculado ao título (**Baixar título**) para dar baixa sem criar
+  transação duplicada; o vínculo fica em `transactions.title_id` e pode ser
+  desfeito (**Desvincular**), reabrindo o título. O formulário único de
+  lançamento (seletor **Lançamento**: movimentação, título a pagar ou título a
+  receber) cria transações avulsas ou títulos (inclusive séries recorrentes de
+  consórcio, financiamento, assinatura, aluguel ou outro).
+  Centros de custo são uma dimensão independente da categoria e podem ser
+  criados inline no formulário.
+- `#/relatorios` — gastos por categoria, patrimônio líquido, fluxo de caixa
+  (canvas), projeção, DRE e orçamento anual (planejado × realizado, com
+  definição do valor anual por categoria).
+- `#/importar` — preview e importação de extrato QIF/OFX/CSV/texto
+  (etapa 3 de Movimentação).
+- `#/mei` — relatórios do MEI: Caderno mensal, faturamento, despesas, lucro,
+  fluxo de caixa anual e limite anual; PDF do mês e do ano.
 - `#/proposito` — Propósito 90 dias: propósito + porquê, check-ins de leitura
   manhã/noite, sequência, calendário de 90 dias e card no painel.
 

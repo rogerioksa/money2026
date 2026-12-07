@@ -83,6 +83,47 @@ def test_uncategorized_and_transfers_ignored(tmp_path):
     assert report["expense_total"] == 0
 
 
+def test_monthly_report_cash_flow_includes_uncategorized_and_ignores_transfers(tmp_path):
+    repo, _ = _repo_with_business(tmp_path)
+    acc = repo.list_accounts()[0]
+    other = _bank(repo, "Outra")
+    inc, exp = _cats(repo)
+    repo.add_transaction(Transaction(date="2026-03-10", account_id=acc.id,
+                                     amount=500_000, category_id=inc.id))
+    repo.add_transaction(Transaction(date="2026-03-15", account_id=acc.id,
+                                     amount=-80_000, category_id=exp.id))
+    # Sem categoria: não entra em receita/despesa do MEI, mas entra no caixa.
+    repo.add_transaction(Transaction(date="2026-03-20", account_id=acc.id,
+                                     amount=-20_000))
+    repo.add_transaction(Transaction(date="2026-03-25", account_id=acc.id,
+                                     amount=10_000))
+    # Transferência entre contas próprias: ignorada no fluxo.
+    repo.add_transaction(Transaction(date="2026-03-26", account_id=acc.id,
+                                     amount=-50_000, transfer_account_id=other.id))
+    repo.add_transaction(Transaction(date="2026-04-01", account_id=acc.id,
+                                     amount=300_000, category_id=inc.id))
+
+    report = monthly_report(repo, 2026)
+    march = next(m for m in report["months"] if m["month"] == 3)
+    assert march["revenue"] == 500_000
+    assert march["expense"] == 80_000
+    assert march["result"] == 420_000
+    assert march["inflow"] == 510_000
+    assert march["outflow"] == 100_000
+    assert march["net"] == 410_000
+    assert march["cumulative"] == 410_000
+
+    april = next(m for m in report["months"] if m["month"] == 4)
+    assert april["inflow"] == 300_000
+    assert april["outflow"] == 0
+    assert april["net"] == 300_000
+    assert april["cumulative"] == 710_000
+
+    assert report["inflow_total"] == 810_000
+    assert report["outflow_total"] == 100_000
+    assert report["net_total"] == 710_000
+
+
 def test_period_report(tmp_path):
     repo, _ = _repo_with_business(tmp_path)
     acc = repo.list_accounts()[0]
@@ -94,9 +135,15 @@ def test_period_report(tmp_path):
     q1 = period_report(repo, "2026-01-01", "2026-03-31")
     assert q1["revenue"] == 200_000
     assert q1["expense"] == 0
+    assert q1["inflow"] == 200_000
+    assert q1["outflow"] == 0
+    assert q1["net"] == 200_000
     year = period_report(repo, "2026-01-01", "2026-12-31")
     assert year["revenue"] == 200_000
     assert year["result"] == 170_000
+    assert year["inflow"] == 200_000
+    assert year["outflow"] == 30_000
+    assert year["net"] == 170_000
 
 
 def test_mei_api_report(client):
@@ -112,9 +159,18 @@ def test_mei_api_report(client):
         "date": "2026-03-10", "account_id": acc["id"], "amount": 400_000,
         "category_id": inc["id"],
     })
+    client.post("/api/transactions", json={
+        "date": "2026-03-12", "account_id": acc["id"], "amount": -50_000,
+    })
     res = client.get("/api/mei/report?year=2026")
     assert res.status_code == 200
-    assert res.get_json()["revenue_total"] == 400_000
+    body = res.get_json()
+    assert body["revenue_total"] == 400_000
+    march = next(m for m in body["months"] if m["month"] == 3)
+    assert march["inflow"] == 400_000
+    assert march["outflow"] == 50_000
+    assert march["net"] == 350_000
+    assert body["net_total"] == 350_000
 
 
 def test_mei_api_requires_year(client):
@@ -130,6 +186,26 @@ def test_mei_print_endpoint(client):
     res = client.get("/reports/mei?year=2026")
     assert res.status_code == 200
     assert "FULANO ME" in res.get_data(as_text=True)
+
+
+def test_mei_print_annual_includes_cash_flow(client):
+    business = client.post("/api/profiles", json={
+        "name": "MEI", "kind": "business", "legal_name": "FULANO ME",
+    }).get_json()
+    client.put("/api/auth/profile", json={"profile_id": business["id"]})
+    client.post("/api/accounts", json={"name": "MEI", "type": "bank"})
+    acc = client.get("/api/accounts").get_json()[0]
+    inc = next(c for c in client.get("/api/categories").get_json() if c["kind"] == "income")
+    client.post("/api/transactions", json={
+        "date": "2026-03-10", "account_id": acc["id"], "amount": 400_000,
+        "category_id": inc["id"],
+    })
+
+    html = client.get("/reports/mei?year=2026").get_data(as_text=True)
+    assert "Fluxo de caixa do ano" in html
+    assert "Entradas" in html
+    assert "Acumulado" in html
+    assert "R$ 4.000,00" in html
 
 
 def test_monthly_caderno_lines_and_profit(tmp_path):

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from money99.db.models import (
@@ -309,6 +309,7 @@ class Repository:
             reconciled=txn.reconciled,
             doc_issued=txn.doc_issued,
             cost_center_id=txn.cost_center_id,
+            title_id=txn.title_id,
         )
         for split in txn.splits:
             row.splits.append(
@@ -340,6 +341,7 @@ class Repository:
         row.reconciled = txn.reconciled
         row.doc_issued = txn.doc_issued
         row.cost_center_id = txn.cost_center_id
+        row.title_id = txn.title_id
         row.splits.clear()
         for split in txn.splits:
             row.splits.append(
@@ -457,8 +459,6 @@ class Repository:
         result = {
             "category_id": None,
             "cost_center_id": None,
-            "favorecido_id": None,
-            "favorecido": None,
         }
         needle = (description or "").strip().upper()
         if not needle:
@@ -467,8 +467,6 @@ class Repository:
         if titles:
             result["category_id"] = _most_common(t.category_id for t in titles)
             result["cost_center_id"] = _most_common(t.cost_center_id for t in titles)
-            result["favorecido_id"] = _most_common(t.favorecido_id for t in titles)
-            result["favorecido"] = _most_common(t.favorecido for t in titles)
         txn_link = self.suggest_link(description)
         if result["category_id"] is None:
             result["category_id"] = txn_link["category_id"]
@@ -513,6 +511,21 @@ class Repository:
             raise LookupError(f"transação {txn_id} não encontrada")
         row.reconciled = reconciled
 
+    def set_transaction_title(
+        self,
+        txn_id: int,
+        title_id: int | None,
+        *,
+        reconciled: bool | None = None,
+    ) -> None:
+        """Vincula/desvincula uma transação a um título sem mexer no título."""
+        row = self.session.get(TransactionRow, txn_id)
+        if row is None:
+            raise LookupError(f"transação {txn_id} não encontrada")
+        row.title_id = title_id
+        if reconciled is not None:
+            row.reconciled = reconciled
+
     def _check_refs(self, txn: Transaction) -> None:
         self.get_account(txn.account_id)
         if txn.transfer_account_id is not None:
@@ -521,6 +534,8 @@ class Repository:
             self.get_category(txn.category_id)
         if txn.cost_center_id is not None:
             self.get_cost_center(txn.cost_center_id)
+        if txn.title_id is not None:
+            self.get_title(txn.title_id)
         for split in txn.splits:
             self.get_category(split.category_id)
             if split.cost_center_id is not None:
@@ -618,6 +633,11 @@ class Repository:
             notes=_norm_text(title.notes),
             paid_date=title.paid_date,
             paid_amount=title.paid_amount,
+            recurrence_id=title.recurrence_id,
+            recurrence_kind=title.recurrence_kind,
+            recurrence_interval=title.recurrence_interval,
+            installment_no=title.installment_no,
+            installment_total=title.installment_total,
         )
         self.session.add(row)
         self.session.flush()
@@ -642,13 +662,50 @@ class Repository:
         row.notes = _norm_text(title.notes)
         row.paid_date = title.paid_date
         row.paid_amount = title.paid_amount
+        row.recurrence_id = title.recurrence_id
+        row.recurrence_kind = title.recurrence_kind
+        row.recurrence_interval = title.recurrence_interval
+        row.installment_no = title.installment_no
+        row.installment_total = title.installment_total
         return self._to_title(row)
 
     def delete_title(self, title_id: int) -> None:
         row = self.session.get(TitleRow, title_id)
         if row is None:
             raise LookupError(f"título {title_id} não encontrado")
+        self.session.execute(
+            update(TransactionRow)
+            .where(TransactionRow.title_id == title_id)
+            .values(title_id=None)
+        )
         self.session.delete(row)
+
+    def delete_title_series(self, recurrence_id: str) -> dict[str, int]:
+        """Remove as parcelas em aberto da série; preserva pagas/parciais."""
+        if not recurrence_id:
+            raise ValueError("série inválida")
+        stmt = select(TitleRow).where(TitleRow.recurrence_id == recurrence_id)
+        stmt = self._scope(stmt, TitleRow)
+        rows = list(self.session.scalars(stmt))
+        if not rows:
+            raise LookupError("série não encontrada")
+        deleted = 0
+        kept = 0
+        deleted_ids: list[int] = []
+        for row in rows:
+            if row.status in ("open", "cancelled"):
+                deleted_ids.append(row.id)
+                self.session.delete(row)
+                deleted += 1
+            else:
+                kept += 1
+        if deleted_ids:
+            self.session.execute(
+                update(TransactionRow)
+                .where(TransactionRow.title_id.in_(deleted_ids))
+                .values(title_id=None)
+            )
+        return {"deleted": deleted, "kept": kept}
 
     def _to_title(self, row: TitleRow) -> Title:
         return Title(
@@ -666,6 +723,11 @@ class Repository:
             notes=row.notes or "",
             paid_date=row.paid_date or "",
             paid_amount=row.paid_amount or 0,
+            recurrence_id=row.recurrence_id or "",
+            recurrence_kind=row.recurrence_kind or "",
+            recurrence_interval=row.recurrence_interval or "",
+            installment_no=row.installment_no or 1,
+            installment_total=row.installment_total or 1,
         )
 
     # --- favorecidos ---
@@ -948,4 +1010,5 @@ class Repository:
             notes=row.notes,
             reconciled=row.reconciled,
             doc_issued=bool(row.doc_issued),
+            title_id=row.title_id,
         )

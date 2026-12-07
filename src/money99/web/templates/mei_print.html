@@ -270,6 +270,37 @@
     </tfoot>
   </table>
 
+  <h2>Fluxo de caixa do ano</h2>
+  <table class="grid">
+    <thead>
+      <tr><th>Mês</th><th class="num">Entradas (R$)</th>
+        <th class="num">Saídas (R$)</th><th class="num">Fluxo líquido (R$)</th>
+        <th class="num">Acumulado (R$)</th></tr>
+    </thead>
+    <tbody>
+      {% for m in data.months %}
+      <tr>
+        <td>{{ "%02d"|format(m.month) }}/{{ year }}</td>
+        <td class="num">{{ fmt(m.inflow) }}</td>
+        <td class="num">{{ fmt(m.outflow) }}</td>
+        <td class="num {{ 'neg' if m.net < 0 else 'pos' }}">{{ fmt(m.net) }}</td>
+        <td class="num {{ 'neg' if m.cumulative < 0 else 'pos' }}">{{ fmt(m.cumulative) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td>Total</td>
+        <td class="num">{{ fmt(data.inflow_total) }}</td>
+        <td class="num">{{ fmt(data.outflow_total) }}</td>
+        <td class="num {{ 'neg' if data.net_total < 0 else 'pos' }}">{{ fmt(data.net_total) }}</td>
+        <td class="num {{ 'neg' if data.net_total < 0 else 'pos' }}">{{ fmt(data.net_total) }}</td>
+      </tr>
+    </tfoot>
+  </table>
+  <p class="sub">Entradas e saídas de todas as transações do perfil, exceto transferências.
+    Inclui lançamentos ainda sem categoria.</p>
+
   <h2>Limite anual do MEI</h2>
   <div class="box {% if data.limit_exceeded %}alert{% endif %}">
     <div>Limite anual: <b>{{ fmt(data.annual_limit) }}</b></div>
