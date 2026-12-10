@@ -78,6 +78,7 @@ botão **Buscar** ao lado do CNPJ na tela de perfis.
 | GET | `/api/mei/report?year` | Faturamento mensal, despesas, lucro, fluxo de caixa e uso do limite anual. |
 | GET | `/api/mei/caderno?year&month` | Dados mensais no formato do **Caderno do MEI** (receitas brutas por documento fiscal, vendas, despesas, resumo diário e lucro). |
 | GET | `/api/mei/period?start&end` | Totais de receitas/despesas e fluxo de caixa no período. |
+| GET | `/api/mei/export.csv?year` | CSV anual pt-BR (`;`) p/ apoio à DASN/IRPF: resumo mensal, totais e receitas/despesas por categoria (download dedicado). |
 
 `/api/mei/report` retorna, por mês, `revenue`/`expense`/`result` (base do MEI,
 somente categorias `income`/`expense`) e `inflow`/`outflow`/`net`/`cumulative`
@@ -169,6 +170,10 @@ valor ao título. Editar uma transação vinculada mantém o título coerente.
 | GET | `/api/reports/income-statement?start&end` | DRE simplificado. |
 | GET | `/api/reports/by-cost-center?start&end` | Totais por centro de custo. |
 | GET | `/api/reports/by-account?start&end` | Totais por conta. |
+| GET | `/api/reports/aging[?as_of]` | Envelhecimento de recebíveis/pagáveis (a vencer, 1–30, 31–60, 61–90, 90+ dias) pelo saldo em aberto. |
+
+`/api/reports/forecast` soma às transações futuras o saldo em aberto dos
+títulos com vencimento em cada mês (`titles_inflow`/`titles_outflow`).
 
 `dashboard` retorna `accounts` (cada uma com `balance` até hoje, `future`,
 `credit_limit` e `available`), `assets_total`, `net_worth` e `credit`

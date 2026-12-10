@@ -183,3 +183,37 @@ def test_dashboard_api_includes_insights(client):
 
     # Ano/mês inválidos caem no período atual sem quebrar o painel.
     assert client.get("/api/reports/dashboard?year=2026&month=13").status_code == 200
+
+
+def _budget_repo(tmp_path, expense_cents):
+    repo = setup_repo(tmp_path)
+    account = repo.add_account(Account(name="BANCO", type="bank", initial_balance=0))
+    cats = {c.name: c for c in repo.list_categories()}
+    # Anual de R$ 1.200,00 -> mensal de R$ 100,00 (10000 centavos).
+    repo.set_annual_budget(2026, cats["ALIMENTAÇÃO"].id, 120000)
+    repo.session.commit()
+    add_txn(repo, account.id, -expense_cents, cats["ALIMENTAÇÃO"].id, "2026-05-10")
+    repo.session.commit()
+    return repo
+
+
+def test_budget_near_limit_suggestion_at_80pct(tmp_path):
+    repo = _budget_repo(tmp_path, 8500)  # 85% do planejado mensal
+    suggestions = dashboard_insights(repo, 2026, 5)["suggestions"]
+    near = [s for s in suggestions if "perto do limite" in s["title"]]
+    assert near
+    assert "ALIMENTAÇÃO" in near[0]["detail"]
+    assert "85%" in near[0]["detail"]
+
+
+def test_budget_no_near_limit_below_80pct(tmp_path):
+    repo = _budget_repo(tmp_path, 7500)  # 75% do planejado mensal
+    suggestions = dashboard_insights(repo, 2026, 5)["suggestions"]
+    assert not [s for s in suggestions if "perto do limite" in s["title"]]
+
+
+def test_budget_overrun_is_not_also_near_limit(tmp_path):
+    repo = _budget_repo(tmp_path, 11000)  # 110% -> estouro, não "perto do limite"
+    suggestions = dashboard_insights(repo, 2026, 5)["suggestions"]
+    assert not [s for s in suggestions if "perto do limite" in s["title"]]
+    assert any("acima do planejado" in s["detail"] for s in suggestions)

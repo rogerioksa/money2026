@@ -966,7 +966,9 @@ async function viewTransactions() {
       <div class="recon-actions">
         <button type="button" class="btn-link" id="reconcile-visible-btn">Conciliar visíveis</button>
         <button type="button" class="btn-link" id="unreconcile-visible-btn">Desfazer visíveis</button>
+        <button type="button" class="btn-link" id="reconcile-suggest-btn">Sugerir pares</button>
       </div>
+      <div id="reconcile-suggestions"></div>
       <form id="recon-adjust-form" class="recon-adjust-form">
         <label>Data
           <input type="date" name="date" value="${todayISO()}" required>
@@ -1155,6 +1157,57 @@ async function viewTransactions() {
   }
   if (unreconcileVisibleBtn) {
     unreconcileVisibleBtn.addEventListener("click", () => reconcileVisible(false));
+  }
+
+  // Sugestões de pares (mesmo valor, datas próximas) para revisão em lote.
+  const suggestBtn = document.getElementById("reconcile-suggest-btn");
+  const suggestionsBox = document.getElementById("reconcile-suggestions");
+  if (suggestBtn && suggestionsBox && accountId) {
+    suggestBtn.addEventListener("click", async () => {
+      suggestBtn.disabled = true;
+      try {
+        const groups = await api(`/api/reconcile/suggestions?account_id=${accountId}`);
+        if (!groups.length) {
+          suggestionsBox.innerHTML =
+            '<span class="muted">Nenhum par sugerido (mesmo valor em até 3 dias).</span>';
+          return;
+        }
+        suggestionsBox.innerHTML = groups.map((group, idx) => `
+          <div class="recon-suggestion">
+            <span>${group.transactions.length} lançamento(s) de
+              <b>${fmtMinor(group.amount)}</b>:
+              ${group.transactions.map((t) =>
+                `${fmtDate(t.date)} ${esc(t.description || "—")}`).join("; ")}</span>
+            <button type="button" class="btn-link" data-suggest-group="${idx}">Conciliar grupo</button>
+          </div>`).join("");
+        suggestionsBox.querySelectorAll("[data-suggest-group]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const group = groups[Number(btn.dataset.suggestGroup)];
+            if (!confirmAction(
+              `Conciliar os ${group.transactions.length} lançamento(s) deste grupo?`
+            )) return;
+            btn.disabled = true;
+            try {
+              for (const t of group.transactions) {
+                await api(`/api/transactions/${t.id}/reconcile`, {
+                  method: "POST",
+                  body: JSON.stringify({ reconciled: true }),
+                });
+              }
+              toast("Grupo conciliado!");
+              navigate();
+            } catch (err) {
+              toast(err.message, true);
+              btn.disabled = false;
+            }
+          });
+        });
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        suggestBtn.disabled = false;
+      }
+    });
   }
 
   const reconAdjustForm = document.getElementById("recon-adjust-form");
@@ -2466,7 +2519,7 @@ async function viewReports() {
   const start = `${year}-01-01`;
   const end = `${year}-12-31`;
 
-  const [spending, worth, flow, forecast, dre, byCc, byAccount, budgets] = await Promise.all([
+  const [spending, worth, flow, forecast, dre, byCc, byAccount, budgets, aging] = await Promise.all([
     api(`/api/reports/spending?start=${start}&end=${end}`),
     api("/api/reports/net-worth"),
     api(`/api/reports/cash-flow?start=${start}&end=${end}`),
@@ -2475,6 +2528,7 @@ async function viewReports() {
     api(`/api/reports/by-cost-center?start=${start}&end=${end}`),
     api(`/api/reports/by-account?start=${start}&end=${end}`).catch(() => []),
     api(`/api/budgets?year=${year}`).catch(() => []),
+    api("/api/reports/aging").catch(() => null),
   ]);
 
   const spendRows = spending.map((r) => `
@@ -2514,6 +2568,27 @@ async function viewReports() {
   const budgetPlannedTotal = budgets.reduce((s, r) => s + (r.annual_planned || 0), 0);
   const budgetActualTotal = budgets.reduce((s, r) => s + (r.annual_actual || 0), 0);
   const budgetRemainingTotal = budgetPlannedTotal - budgetActualTotal;
+  const agingBuckets = [
+    ["current", "A vencer"],
+    ["overdue_1_30", "Vencido 1–30 dias"],
+    ["overdue_31_60", "Vencido 31–60 dias"],
+    ["overdue_61_90", "Vencido 61–90 dias"],
+    ["overdue_90_plus", "Vencido há mais de 90 dias"],
+    ["total", "Total em aberto"],
+  ];
+  const agingRows = agingBuckets.map(([key, label]) => {
+    const rec = aging?.receivable?.[key] || { amount: 0, count: 0 };
+    const pay = aging?.payable?.[key] || { amount: 0, count: 0 };
+    const totalRow = key === "total";
+    return `
+    <tr${totalRow ? ' class="total-row"' : ""}>
+      <td>${label}</td>
+      <td class="num pos">${fmtMinor(rec.amount)}</td>
+      <td class="num">${rec.count}</td>
+      <td class="num neg">${fmtMinor(pay.amount)}</td>
+      <td class="num">${pay.count}</td>
+    </tr>`;
+  }).join("");
   const expenseCats = cache.categories.filter((c) => c.kind === "expense");
 
   app.innerHTML = `
@@ -2583,11 +2658,24 @@ async function viewReports() {
     </details>
 
     <h3>Projeção de fluxo de caixa (12 meses)</h3>
+    <p class="section-caption">Inclui transações futuras e o saldo em aberto dos
+      títulos com vencimento em cada mês.</p>
     <div class="table-wrap">
       <table class="grid">
         <thead><tr><th>Mês</th><th class="num">Entradas</th><th class="num">Saídas</th>
           <th class="num">Saldo do mês</th><th class="num">Saldo projetado</th></tr></thead>
         <tbody>${forecastRows || '<tr><td colspan="5" class="placeholder">Sem projeção.</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <h3>Envelhecimento de recebíveis e pagáveis</h3>
+    <p class="section-caption">Saldo em aberto por faixa de vencimento
+      (referência: ${aging?.as_of ? fmtDate(aging.as_of) : "hoje"}).</p>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Faixa</th><th class="num">A receber</th><th class="num">Qtd.</th>
+          <th class="num">A pagar</th><th class="num">Qtd.</th></tr></thead>
+        <tbody>${agingRows || '<tr><td colspan="5" class="placeholder">Sem títulos em aberto.</td></tr>'}</tbody>
       </table>
     </div>
 
@@ -2941,6 +3029,7 @@ async function viewMei() {
       <button type="submit">Ver</button>
       <button type="button" id="mei-pdf">Gerar PDF do mês</button>
       <button type="button" id="mei-pdf-year">Gerar PDF do ano</button>
+      <a class="btn-link" href="/api/mei/export.csv?year=${year}" download>Exportar CSV do ano</a>
     </form>
 
     <h3>Relatório Mensal das Receitas Brutas</h3>

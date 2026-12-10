@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 from money99.db.repository import Repository
 from money99.db.session import connect, init_db, make_session
 from money99.domain.account import Account
+from money99.domain.title import Title
 from money99.domain.transaction import Transaction
 from money99.services.reports import (
     cash_flow,
+    cash_flow_forecast,
     dashboard,
     net_worth,
     spending_by_category,
+    titles_aging,
 )
 
 
@@ -184,3 +189,71 @@ def test_print_report_endpoint(client):
     res = client.get("/reports/print?year=2026")
     assert res.status_code == 200
     assert "Relatório" in res.get_data(as_text=True)
+
+
+def test_forecast_includes_open_titles(tmp_path):
+    repo, account, _ = seed(setup_db(tmp_path))
+    due = (date.today() + timedelta(days=40)).isoformat()
+    repo.add_title(Title(
+        type="payable", description="CONTA FUTURA", amount=30000,
+        due_date=due, account_id=account.id,
+    ))
+    repo.add_title(Title(
+        type="receivable", description="CLIENTE FUTURO", amount=20000,
+        due_date=due, account_id=account.id, status="partial", paid_amount=5000,
+    ))
+    repo.session.commit()
+
+    rows = {r["month"]: r for r in cash_flow_forecast(repo, 3)}
+    row = rows[due[:7]]
+    assert row["titles_outflow"] == 30000
+    assert row["titles_inflow"] == 15000  # só o saldo em aberto (20000 - 5000)
+    assert row["outflow"] >= 30000
+    assert row["inflow"] >= 15000
+
+
+def test_titles_aging_buckets(tmp_path):
+    repo, account, _ = seed(setup_db(tmp_path))
+
+    def add(kind, amount, due, **extra):
+        repo.add_title(Title(
+            type=kind, description="T", amount=amount, due_date=due,
+            account_id=account.id, **extra,
+        ))
+
+    add("receivable", 10000, "2026-06-20")                              # a vencer
+    add("receivable", 20000, "2026-06-14", status="partial", paid_amount=5000)
+    add("receivable", 30000, "2026-05-15")                              # 31 dias
+    add("receivable", 40000, "2026-04-15")                              # 61 dias
+    add("receivable", 50000, "2026-02-01")                              # >90 dias
+    add("receivable", 99900, "2026-01-01", status="paid", paid_amount=99900)
+    add("payable", 7000, "2026-06-10")                                  # 5 dias
+    repo.session.commit()
+
+    aging = titles_aging(repo, "2026-06-15")
+    rec = aging["receivable"]
+    assert rec["current"] == {"amount": 10000, "count": 1}
+    assert rec["overdue_1_30"] == {"amount": 15000, "count": 1}
+    assert rec["overdue_31_60"] == {"amount": 30000, "count": 1}
+    assert rec["overdue_61_90"] == {"amount": 40000, "count": 1}
+    assert rec["overdue_90_plus"] == {"amount": 50000, "count": 1}
+    assert rec["total"] == {"amount": 145000, "count": 5}
+    assert aging["payable"]["overdue_1_30"] == {"amount": 7000, "count": 1}
+    assert aging["as_of"] == "2026-06-15"
+
+
+def test_aging_api(client):
+    account = client.post("/api/accounts", json={
+        "name": "BANCO", "type": "bank", "initial_balance": 0,
+    }).get_json()
+    created = client.post("/api/titles", json={
+        "type": "receivable", "description": "CLIENTE", "amount": 10000,
+        "due_date": "2026-06-20", "account_id": account["id"],
+    })
+    assert created.status_code == 201
+
+    res = client.get("/api/reports/aging?as_of=2026-06-15")
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["receivable"]["current"] == {"amount": 10000, "count": 1}
+    assert body["payable"]["total"] == {"amount": 0, "count": 0}

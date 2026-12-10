@@ -8,7 +8,12 @@ from money99.db.repository import Repository
 from money99.db.session import connect, init_db, make_session
 from money99.domain.profile import MeiActivity, Profile
 from money99.domain.transaction import Transaction
-from money99.services.mei import monthly_caderno, monthly_report, period_report
+from money99.services.mei import (
+    export_year_csv,
+    monthly_caderno,
+    monthly_report,
+    period_report,
+)
 
 
 def _repo_with_business(tmp_path):
@@ -301,3 +306,47 @@ def test_mei_print_monthly_caderno(client):
     assert "RELATÓRIO MENSAL DAS RECEITAS BRUTAS" in html
     assert "FULANO ME" in html
     assert "01/05/2026 a 31/05/2026" in html
+
+
+def test_export_year_csv(tmp_path):
+    repo, _ = _repo_with_business(tmp_path)
+    acc = repo.list_accounts()[0]
+    inc, exp = _cats(repo)
+    repo.add_transaction(Transaction(date="2026-03-10", account_id=acc.id,
+                                     amount=500_000, category_id=inc.id))
+    repo.add_transaction(Transaction(date="2026-03-15", account_id=acc.id,
+                                     amount=-80_000, category_id=exp.id))
+
+    text = export_year_csv(repo, 2026)
+    lines = text.splitlines()
+    assert lines[0].startswith("competencia;receita_faturamento;")
+    assert "2026-03;5.000,00;800,00" in text
+    assert "totais" in text
+    assert "despesas_por_categoria" in text
+    assert "receitas_por_categoria" in text
+    assert len(lines) >= 20  # 12 meses + totais + seções por categoria
+
+
+def test_mei_export_csv_endpoint(client):
+    business = client.post("/api/profiles", json={
+        "name": "MEI", "kind": "business", "activity": "servicos",
+    }).get_json()
+    client.put("/api/auth/profile", json={"profile_id": business["id"]})
+    account = client.post("/api/accounts", json={
+        "name": "BANCO", "type": "bank", "initial_balance": 0,
+    }).get_json()
+    income_cat = client.get("/api/categories?kind=income").get_json()[0]
+    client.post("/api/transactions", json={
+        "date": "2026-03-10", "account_id": account["id"],
+        "amount": 500_000, "category_id": income_cat["id"],
+    })
+
+    res = client.get("/api/mei/export.csv?year=2026")
+    assert res.status_code == 200
+    assert res.content_type.startswith("text/csv")
+    assert 'filename="mei-2026.csv"' in res.headers.get("Content-Disposition", "")
+    text = res.get_data(as_text=True).lstrip("\ufeff")
+    assert text.startswith("competencia;receita_faturamento;")
+    assert "2026-03;5.000,00;0,00" in text
+
+    assert client.get("/api/mei/export.csv").status_code == 400

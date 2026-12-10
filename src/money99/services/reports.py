@@ -79,7 +79,11 @@ def _add_months(year: int, month: int, delta: int) -> tuple[int, int]:
 
 
 def cash_flow_forecast(repo: Repository, months: int = 12) -> list[dict]:
-    """Projeção de fluxo de caixa para os próximos `months` meses."""
+    """Projeção de fluxo de caixa para os próximos `months` meses.
+
+    Soma as transações datadas do mês e o saldo em aberto dos títulos
+    (a pagar/a receber) com vencimento no mês, pelo valor que falta pagar.
+    """
     if months < 1:
         months = 1
     if months > 24:
@@ -89,6 +93,21 @@ def cash_flow_forecast(repo: Repository, months: int = 12) -> list[dict]:
     first_day = date(start_year, start_month, 1)
     prev_day = first_day - timedelta(days=1)
     starting_balance = net_worth(repo, as_of=prev_day.isoformat())["total"]
+
+    titles_by_month: dict[str, dict[str, int]] = {}
+    for title in repo.list_titles():
+        if title.status not in ("open", "partial"):
+            continue
+        remaining = title.amount - max(0, title.paid_amount or 0)
+        if remaining <= 0:
+            continue
+        bucket = titles_by_month.setdefault(
+            title.due_date[:7], {"inflow": 0, "outflow": 0}
+        )
+        if title.type == "receivable":
+            bucket["inflow"] += remaining
+        else:
+            bucket["outflow"] += remaining
 
     result = []
     cumulative = 0
@@ -105,15 +124,66 @@ def cash_flow_forecast(repo: Repository, months: int = 12) -> list[dict]:
                 inflow += txn.amount
             else:
                 outflow += abs(txn.amount)
+        key = f"{y:04d}-{m:02d}"
+        titles_bucket = titles_by_month.get(key, {"inflow": 0, "outflow": 0})
+        titles_inflow = titles_bucket["inflow"]
+        titles_outflow = titles_bucket["outflow"]
+        inflow += titles_inflow
+        outflow += titles_outflow
         net = inflow - outflow
         cumulative += net
         result.append({
-            "month": f"{y:04d}-{m:02d}",
+            "month": key,
             "inflow": inflow,
             "outflow": outflow,
+            "titles_inflow": titles_inflow,
+            "titles_outflow": titles_outflow,
             "net": net,
             "projected_balance": starting_balance + cumulative,
         })
+    return result
+
+
+AGING_BUCKETS = ("current", "overdue_1_30", "overdue_31_60", "overdue_61_90", "overdue_90_plus")
+
+
+def _aging_bucket(due: date, reference: date) -> str:
+    delta = (reference - due).days
+    if delta <= 0:
+        return "current"
+    if delta <= 30:
+        return "overdue_1_30"
+    if delta <= 60:
+        return "overdue_31_60"
+    if delta <= 90:
+        return "overdue_61_90"
+    return "overdue_90_plus"
+
+
+def titles_aging(repo: Repository, as_of: str | None = None) -> dict:
+    """Envelhecimento de títulos em aberto/parciais por faixa de vencimento.
+
+    Valores são o saldo em aberto (valor − pago). Faixas de atraso:
+    a vencer, 1–30, 31–60, 61–90 e mais de 90 dias.
+    """
+    reference = date.fromisoformat(as_of) if as_of else date.today()
+    result: dict = {"as_of": reference.isoformat()}
+    for kind in ("receivable", "payable"):
+        buckets = {key: {"amount": 0, "count": 0} for key in AGING_BUCKETS}
+        for title in repo.list_titles(type=kind):
+            if title.status not in ("open", "partial"):
+                continue
+            remaining = title.amount - max(0, title.paid_amount or 0)
+            if remaining <= 0:
+                continue
+            bucket = buckets[_aging_bucket(date.fromisoformat(title.due_date), reference)]
+            bucket["amount"] += remaining
+            bucket["count"] += 1
+        buckets["total"] = {
+            "amount": sum(b["amount"] for b in buckets.values()),
+            "count": sum(b["count"] for b in buckets.values()),
+        }
+        result[kind] = buckets
     return result
 
 

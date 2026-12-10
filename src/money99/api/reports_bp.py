@@ -17,6 +17,7 @@ from money99.services.reports import (
     spending_by_account,
     spending_by_category,
     spending_by_cost_center,
+    titles_aging,
 )
 
 bp = Blueprint("reports", __name__, url_prefix="/api/reports")
@@ -107,3 +108,12 @@ def by_account_report():
     if not start or not end:
         return error("start e end são obrigatórios")
     return jsonify(spending_by_account(repo, start, end))
+
+
+@bp.get("/aging")
+def aging_report():
+    repo = get_repo()
+    try:
+        return jsonify(titles_aging(repo, request.args.get("as_of") or None))
+    except ValueError as exc:
+        return error(str(exc))

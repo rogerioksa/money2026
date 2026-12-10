@@ -11,6 +11,11 @@ Receitas Brutas, vendas, despesas, resumo diário e lucro do mês).
 from __future__ import annotations
 
 import calendar
+import csv
+import io
+
+from money99.domain.money import format_brl
+from money99.services.reports import spending_by_category
 
 MONTH_NAMES = (
     "janeiro",
@@ -332,3 +337,73 @@ def period_report(repo, start: str, end: str) -> dict:
         "outflow": outflow,
         "net": inflow - outflow,
     }
+
+
+def _csv_safe(value: str) -> str:
+    """Neutraliza início de célula que o Excel leria como fórmula."""
+    if value and value[0] in "=+-@\t\r":
+        return "'" + value
+    return value
+
+
+def export_year_csv(repo, year: int) -> str:
+    """CSV anual do MEI (pt-BR, ';') para apoio à DASN/IRPF.
+
+    Seções: resumo mensal (faturamento por competência), totais do ano,
+    despesas por categoria e receitas por categoria. Valores em reais
+    formatados pt-BR (a partir dos centavos inteiros internos).
+    """
+
+    def money(cents: int) -> str:
+        return format_brl(cents)
+
+    report = monthly_report(repo, year)
+    start = f"{year}-01-01"
+    end = f"{year}-12-31"
+    expenses = spending_by_category(repo, start, end, kind="expense")
+    revenues = spending_by_category(repo, start, end, kind="income")
+
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";", lineterminator="\r\n")
+    writer.writerow([
+        "competencia",
+        "receita_faturamento",
+        "despesas",
+        "lucro",
+        "entradas_financeiras",
+        "saidas_financeiras",
+        "fluxo_liquido",
+        "fluxo_acumulado",
+    ])
+    for month in report["months"]:
+        writer.writerow([
+            month["key"],
+            money(month["revenue"]),
+            money(month["expense"]),
+            money(month["result"]),
+            money(month["inflow"]),
+            money(month["outflow"]),
+            money(month["net"]),
+            money(month["cumulative"]),
+        ])
+    writer.writerow([])
+    writer.writerow(["totais"])
+    writer.writerow(["receita_faturamento", money(report["revenue_total"])])
+    writer.writerow(["despesas", money(report["expense_total"])])
+    writer.writerow(["lucro", money(report["result_total"])])
+    writer.writerow(["entradas_financeiras", money(report["inflow_total"])])
+    writer.writerow(["saidas_financeiras", money(report["outflow_total"])])
+    writer.writerow(["fluxo_liquido", money(report["net_total"])])
+    writer.writerow(["limite_anual_mei", money(report["annual_limit"])])
+    writer.writerow([])
+
+    def category_section(title: str, rows: list[dict]) -> None:
+        writer.writerow([title])
+        writer.writerow(["categoria", "total"])
+        for row in rows:
+            writer.writerow([_csv_safe(str(row["category"])), money(row["total"])])
+        writer.writerow([])
+
+    category_section("despesas_por_categoria", expenses)
+    category_section("receitas_por_categoria", revenues)
+    return output.getvalue()

@@ -12,7 +12,7 @@ from datetime import date, timedelta
 
 from money99.db.repository import Repository
 from money99.domain.money import format_brl
-from money99.services.budget import budget_alerts
+from money99.services.budget import budget_alerts, budget_report
 from money99.services.reports import (
     cash_flow_forecast,
     dashboard,
@@ -218,6 +218,29 @@ def _build_suggestions(
             f"{len(overruns)} "
             f"{_plural(len(overruns), 'orçamento estourado', 'orçamentos estourados')}",
             f"{format_brl(total_over, with_symbol=True)} acima do planejado em {names}.",
+            "#/relatorios?secao=orcamento",
+            "Revisar orçamento",
+        ))
+
+    # Perto do limite (>= 80% do planejado, mas ainda sem estourar): aviso
+    # preventivo para segurar o gasto antes do estouro.
+    near_rows = []
+    for row in budget_report(repo, year, month):
+        planned = row["planned"]
+        actual = row["actual"]
+        if planned > 0 and actual <= planned and actual * 100 >= planned * 80:
+            near_rows.append((row["category"], actual * 100 // planned))
+    if near_rows:
+        near_rows.sort(key=lambda item: item[1], reverse=True)
+        names = ", ".join(f"{name} ({pct}%)" for name, pct in near_rows[:3])
+        if len(near_rows) > 3:
+            names += f" e mais {len(near_rows) - 3}"
+        count = len(near_rows)
+        suggestions.append(_suggestion(
+            "warning",
+            f"{count} {_plural(count, 'orçamento perto', 'orçamentos perto')} do limite",
+            f"Já atingiu pelo menos 80% do planejado em {names}. "
+            "Segure os gastos da categoria para não estourar o mês.",
             "#/relatorios?secao=orcamento",
             "Revisar orçamento",
         ))
