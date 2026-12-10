@@ -38,6 +38,27 @@ npm run build:css
 - Saída: `dist/Money2026.exe` (janela, sem console). O corretor acrescenta cerca
   de 6 MB ao executável; se o build ficar sem os arquivos de `dict/`/`vendor/`,
   confira `datas` no `webview_pack.spec`.
+- O spec grava `build/build_info.json` com o commit (via `git rev-parse HEAD`)
+  embutido nos dados — é ele que o updater compara com o GitHub.
+
+## Atualização automática
+
+Ao iniciar, o app verifica em background se o commit do GitHub
+(`rogerioksa/money2026`, branch `master`) é mais novo que o do build
+(`src/money99/services/updater.py` + `src/money99/version.py`):
+
+- **EXE**: baixa o `Money2026.exe` da Release `latest` (confere o SHA-256
+  do asset quando disponível), agenda a troca para a saída do processo
+  (`.bat` substitui e reinicia) e a janela é fechada para aplicar.
+- **Fonte** (`python -m money99`): faz `git pull --ff-only` e reinicia.
+- Sem rede/commit indeterminado: segue silenciosamente na versão atual.
+  Desativar com `MONEY99_NO_UPDATE_CHECK=1`; repo alternativo com
+  `MONEY99_UPDATE_REPO=owner/repo`.
+
+O workflow `.github/workflows/release.yml` roda a cada push no `master`:
+compila, faz smoke e publica/atualiza a Release `latest` com o EXE.
+Enquanto não há Release publicada, o EXE apenas detecta o commit novo e
+segue na versão atual (status `available`).
 
 ## Smoke test (obrigatório pós-build)
 

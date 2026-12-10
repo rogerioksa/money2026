@@ -177,5 +177,22 @@ def run_webview() -> None:
             deadline -= 1
 
     webview.create_window("Money 2026", url)
+
+    def _update_thread() -> None:
+        try:
+            from money99.services.updater import run_startup_update_check
+
+            outcome = run_startup_update_check()
+        except Exception:
+            return
+        if outcome.get("status") == "updated":
+            for window in list(webview.windows):
+                try:
+                    window.destroy()
+                except Exception:
+                    pass
+
+    threading.Thread(target=_update_thread, daemon=True).start()
+
     icon = _resource_base() / "web" / "static" / "img" / "icon.ico"
     webview.start(debug=not getattr(sys, "frozen", False), icon=str(icon))

@@ -1,0 +1,48 @@
+name: Release
+
+# A cada push no master, compila o Money2026.exe e publica/atualiza a
+# Release continua "latest" — é daqui que o updater automático baixa
+# a versão nova (ver src/money99/services/updater.py).
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependências
+        run: python -m pip install -e ".[build]"
+      - name: Compilar Money2026.exe
+        run: python -m PyInstaller webview_pack.spec --noconfirm --clean
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\Money2026.exe" -PassThru
+          Start-Sleep -Seconds 12
+          if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) {
+            "RUNNING-OK"
+            Stop-Process -Id $p.Id -Force
+          } else {
+            throw "Money2026.exe encerrou cedo demais"
+          }
+      - name: Publicar Release "latest"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          gh release delete latest --yes --cleanup-tag 2>$null
+          gh release create latest dist/Money2026.exe `
+            --title "Money 2026 (latest)" `
+            --notes "Build automático do commit $env:GITHUB_SHA. O app baixa esta versão sozinho ao detectar uma atualização."
