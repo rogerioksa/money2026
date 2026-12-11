@@ -34,7 +34,7 @@ e taxas de simulação usam `Decimal` e só viram centavos na borda.
 
 Critério de aceite: nenhum schema novo; testes novos de forecast/aging/alertas.
 
-## Fase 1 — Fundação Business (schema aditivo)
+## Fase 1 — Fundação Business (schema aditivo) (concluída)
 
 Pré-requisito barato: o domínio/tabela de **Favorecidos** já existe, só está
 sem API/UI. 

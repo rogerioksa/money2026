@@ -144,6 +144,93 @@ def create_app(database_path: str | None = None) -> Flask:
             generated_at=datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
         )
 
+    @app.get("/reports/invoice")
+    def invoice_print():
+        """Fatura (Business) em HTML pronto para impressão/PDF, com Pix."""
+        from flask import abort, render_template, request
+
+        from money99.domain.money import format_brl
+        from money99.services import invoicing
+
+        repo = app.extensions["get_repo"]()
+        raw_id = request.args.get("id") or ""
+        if not raw_id.isdigit():
+            abort(404)
+        try:
+            invoice = repo.get_invoice(int(raw_id))
+        except LookupError:
+            abort(404)
+        favorecido = None
+        if invoice.favorecido_id is not None:
+            try:
+                favorecido = repo.get_favorecido(invoice.favorecido_id)
+            except LookupError:
+                favorecido = None
+        profile = repo.get_profile(repo.profile_id) if repo.profile_id else None
+        status = invoicing.effective_status(repo, invoice)
+        status_labels = {
+            "draft": "Rascunho", "open": "Em aberto", "partial": "Parcial",
+            "paid": "Paga", "cancelled": "Cancelada",
+        }
+        return render_template(
+            "invoice_print.html",
+            invoice=invoice,
+            favorecido=favorecido,
+            profile=profile,
+            status_label=status_labels.get(status, status),
+            pix_payload=invoicing.pix_payload_for_invoice(repo, invoice),
+            fmt=lambda cents: format_brl(cents, with_symbol=True),
+            fmt_date=lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d else "—",
+        )
+
+    @app.get("/reports/customer-statement")
+    def customer_statement_print():
+        """Demonstrativo do cliente (títulos/faturas em aberto) p/ imprimir."""
+        from flask import abort, render_template, request
+
+        from money99.domain.money import format_brl
+        from money99.services import invoicing
+
+        repo = app.extensions["get_repo"]()
+        raw_id = request.args.get("favorecido_id") or ""
+        if not raw_id.isdigit():
+            abort(404)
+        try:
+            statement = invoicing.customer_statement(repo, int(raw_id))
+        except LookupError:
+            abort(404)
+        titles = [
+            {
+                "description": t.description,
+                "type": t.type,
+                "due_date": t.due_date,
+                "status": t.status,
+                "remaining": max(0, t.amount - max(0, t.paid_amount or 0)),
+            }
+            for t in statement["titles"]
+        ]
+        invoices = [
+            {
+                "id": inv.id,
+                "issue_date": inv.issue_date,
+                "due_date": inv.due_date,
+                "total_amount": inv.total_amount,
+                "status": invoicing.effective_status(repo, inv),
+            }
+            for inv in statement["invoices"]
+        ]
+        return render_template(
+            "customer_statement.html",
+            statement=statement,
+            favorecido=statement["favorecido"],
+            titles=titles,
+            invoices=invoices,
+            totals=statement["totals"],
+            fmt=lambda cents: format_brl(cents, with_symbol=True),
+            fmt_date=lambda d: f"{d[8:10]}/{d[5:7]}/{d[:4]}" if d else "—",
+            generated_at=datetime.datetime.now().strftime("%d/%m/%Y %H:%M"),
+        )
+
     return app
 
 

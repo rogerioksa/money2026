@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Fatura Money 2026{% if invoice %} — #{{ invoice.id }}{% endif %}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", Arial, sans-serif; color: #1a1a1a; margin: 32px; font-size: 12px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 15px; margin: 18px 0 6px; border-bottom: 1px solid #ccc; padding-bottom: 3px; }
+    .sub { color: #666; margin: 0 0 12px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+    th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #e2e2e2; }
+    th { background: #f2f2f2; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .total-row td { font-weight: 700; border-top: 2px solid #333; }
+    .placeholder { color: #666; font-style: italic; }
+    .toolbar { margin-bottom: 18px; }
+    .toolbar button { font-size: 13px; padding: 6px 14px; cursor: pointer; }
+    .pix { font-family: Consolas, monospace; font-size: 10px; word-break: break-all;
+      border: 1px solid #ccc; padding: 8px; background: #f7f7f7; }
+    @media print { .toolbar { display: none; } body { margin: 0.5cm; } @page { margin: 0.5cm; } }
+  </style>
+</head>
+<body>
+  <div class="toolbar"><button onclick="window.print()">Salvar como PDF / Imprimir</button></div>
+
+  {% if invoice %}
+  <h1>{% if profile %}{{ profile.trade_name or profile.legal_name or profile.name }}{% else %}Money 2026{% endif %}</h1>
+  <p class="sub">
+    Fatura #{{ invoice.id }} — {{ status_label }}<br>
+    Emitida em {{ fmt_date(invoice.issue_date) }} · Vencimento: {{ fmt_date(invoice.due_date) }}
+    {% if profile and profile.cnpj %}<br>CNPJ: {{ profile.cnpj }}{% endif %}
+  </p>
+
+  <h2>Cliente</h2>
+  <p>
+    {{ favorecido.name if favorecido else "(sem cliente)" }}
+    {% if favorecido and favorecido.document %}<br>Documento: {{ favorecido.document }}{% endif %}
+    {% if favorecido and favorecido.email %}<br>E-mail: {{ favorecido.email }}{% endif %}
+  </p>
+
+  <h2>Itens</h2>
+  <table>
+    <thead><tr><th>Descrição</th><th class="num">Qtd.</th><th class="num">Unitário</th><th class="num">Total</th></tr></thead>
+    <tbody>
+      {% for item in invoice.items %}
+      <tr>
+        <td>{{ item.description }}{% if item.tax_code %} <span class="sub">({{ item.tax_code }})</span>{% endif %}</td>
+        <td class="num">{{ item.qty }}</td>
+        <td class="num">{{ fmt(item.unit_price) }}</td>
+        <td class="num">{{ fmt(item.line_total) }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="placeholder">Sem itens.</td></tr>
+      {% endfor %}
+      <tr><td colspan="3">Subtotal</td><td class="num">{{ fmt(invoice.subtotal_amount) }}</td></tr>
+      {% if invoice.discount_amount %}
+      <tr><td colspan="3">Desconto</td><td class="num">-{{ fmt(invoice.discount_amount) }}</td></tr>
+      {% endif %}
+      <tr class="total-row"><td colspan="3">Total</td><td class="num">{{ fmt(invoice.total_amount) }}</td></tr>
+    </tbody>
+  </table>
+
+  {% if invoice.notes %}<p><b>Observações:</b> {{ invoice.notes }}</p>{% endif %}
+
+  {% if pix_payload %}
+  <h2>Pagar com Pix</h2>
+  <p class="sub">Use o código Pix copia e cola abaixo no app do seu banco:</p>
+  <div class="pix">{{ pix_payload }}</div>
+  {% endif %}
+  {% else %}
+  <p class="placeholder">Fatura não encontrada.</p>
+  {% endif %}
+</body>
+</html>

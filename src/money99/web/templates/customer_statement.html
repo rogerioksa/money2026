@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Demonstrativo — Money 2026</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: "Segoe UI", Arial, sans-serif; color: #1a1a1a; margin: 32px; font-size: 12px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    h2 { font-size: 15px; margin: 18px 0 6px; border-bottom: 1px solid #ccc; padding-bottom: 3px; }
+    .sub { color: #666; margin: 0 0 12px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+    th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #e2e2e2; }
+    th { background: #f2f2f2; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .placeholder { color: #666; font-style: italic; }
+    .toolbar { margin-bottom: 18px; }
+    .toolbar button { font-size: 13px; padding: 6px 14px; cursor: pointer; }
+    @media print { .toolbar { display: none; } body { margin: 0.5cm; } @page { margin: 0.5cm; } }
+  </style>
+</head>
+<body>
+  <div class="toolbar"><button onclick="window.print()">Salvar como PDF / Imprimir</button></div>
+
+  {% if statement %}
+  <h1>Demonstrativo de cobrança</h1>
+  <p class="sub">Emitido em {{ generated_at }}</p>
+
+  <h2>{{ favorecido.name }}</h2>
+  <p>
+    {% if favorecido.document %}Documento: {{ favorecido.document }}<br>{% endif %}
+    {% if favorecido.email %}E-mail: {{ favorecido.email }}<br>{% endif %}
+    {% if favorecido.phone %}Telefone: {{ favorecido.phone }}{% endif %}
+  </p>
+
+  <h2>Em aberto</h2>
+  <p>
+    A receber: <b>{{ fmt(totals.receivable_open) }}</b>
+    (vencido: {{ fmt(totals.overdue_receivable) }})<br>
+    A pagar: <b>{{ fmt(totals.payable_open) }}</b>
+    (vencido: {{ fmt(totals.overdue_payable) }})<br>
+    {{ totals.open_count }} título(s) em aberto/parcial
+  </p>
+
+  <table>
+    <thead><tr><th>Vencimento</th><th>Descrição</th><th>Tipo</th><th class="num">Saldo em aberto</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for t in titles %}
+      <tr>
+        <td>{{ fmt_date(t.due_date) }}</td>
+        <td>{{ t.description }}</td>
+        <td>{{ "A receber" if t.type == "receivable" else "A pagar" }}</td>
+        <td class="num">{{ fmt(t.remaining) }}</td>
+        <td>{{ t.status }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="placeholder">Nenhum título em aberto.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>Faturas</h2>
+  <table>
+    <thead><tr><th>Nº</th><th>Emissão</th><th>Vencimento</th><th class="num">Total</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for inv in invoices %}
+      <tr>
+        <td>#{{ inv.id }}</td>
+        <td>{{ fmt_date(inv.issue_date) }}</td>
+        <td>{{ fmt_date(inv.due_date) }}</td>
+        <td class="num">{{ fmt(inv.total_amount) }}</td>
+        <td>{{ inv.status }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5" class="placeholder">Sem faturas.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="placeholder">Cliente não encontrado.</p>
+  {% endif %}
+</body>
+</html>

@@ -281,6 +281,31 @@ vencimento de todos pelo mesmo número de dias). Campos ausentes mantêm o
 valor atual; a operação é atômica e responde `{updated, items}`. No Extrato,
 a barra de lote seleciona por categoria ou por checkbox nas linhas de título.
 
+## Business — favorecidos, catálogo, faturas e horas
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET/POST | `/api/favorecidos[?kind&active_only]` | Lista/cria cliente ou fornecedor (`payment_terms_days`, `credit_limit` em centavos). |
+| GET/PUT/DELETE | `/api/favorecidos/<id>` | Atualiza (campos ausentes mantêm) / exclui (recusa se vinculado a títulos, faturas ou horas). |
+| GET/POST | `/api/catalog[?active_only]` | Lista/cria item de catálogo (`product`/`service`, preço em centavos, `stock_qty`/`min_stock` como texto decimal, `low_stock`). |
+| PUT/DELETE | `/api/catalog/<id>` | Atualiza / exclui (recusa se usado em item de fatura). |
+| GET/POST | `/api/time-entries[?favorecido_id&unbilled=1]` | Lista/cria apontamento de horas (`hours` texto decimal, `hourly_rate` centavos). |
+| PUT/DELETE | `/api/time-entries/<id>` | Atualiza/exclui (recusa se já faturado). |
+| GET/POST | `/api/invoices[?favorecido_id]` | Lista/cria fatura **rascunho** (itens resolvidos no servidor: catálogo, avulso ou hora não faturada; totais recalculados). |
+| GET/PUT | `/api/invoices/<id>` | Detalhe (status efetivo derivado do título) / atualiza cabeçalho **só de rascunho**. |
+| POST | `/api/invoices/<id>/emit` | Emite: gera o título a receber vinculado e baixa o estoque de produtos. |
+| POST | `/api/invoices/<id>/cancel` | Cancela: rascunho libera as horas; aberta cancela o título e restaura o estoque (recusa parcial/paga). |
+| DELETE | `/api/invoices/<id>` | Exclui somente rascunho (libera as horas vinculadas). |
+| GET | `/api/invoices/statement/<favorecido_id>` | Posição do cliente: títulos em aberto, faturas e totais (a receber/pagar, vencidos). |
+
+`GET /api/titles` e `POST/PUT /api/titles` passam a expor e aceitar
+`favorecido`, `favorecido_id` (validado; 404 se inexistente) e `invoice_id`
+(somente leitura, definido pela emissão da fatura). A baixa da fatura segue
+os caminhos existentes de pagamento/conciliação do título — sem lançamento
+duplicado. Impressão (HTML p/ PDF): `GET /reports/invoice?id=` (detalhes,
+totais e Pix copia-e-cola BR Code quando há `pix_key`) e
+`GET /reports/customer-statement?favorecido_id=` (demonstrativo).
+
 ## Importação — `/api/import`
 
 | Método | Rota | Descrição |

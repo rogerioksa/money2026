@@ -98,6 +98,8 @@ class FavorecidoRow(Base):
     email: Mapped[str] = mapped_column(String(160), default="")
     notes: Mapped[str] = mapped_column(Text, default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    payment_terms_days: Mapped[int] = mapped_column(Integer, default=0)
+    credit_limit: Mapped[int] = mapped_column(Integer, default=0)  # centavos
 
 
 class TitleRow(Base):
@@ -127,6 +129,82 @@ class TitleRow(Base):
     recurrence_interval: Mapped[str] = mapped_column(String(12), default="")
     installment_no: Mapped[int] = mapped_column(Integer, default=1)
     installment_total: Mapped[int] = mapped_column(Integer, default=1)
+    invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), nullable=True)
+
+
+class CatalogItemRow(Base):
+    __tablename__ = "catalog_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    name: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(12), default="product")  # product | service
+    unit_price: Mapped[int] = mapped_column(Integer, default=0)  # centavos
+    unit: Mapped[str] = mapped_column(String(20), default="UN")
+    description: Mapped[str] = mapped_column(Text, default="")
+    tax_code: Mapped[str] = mapped_column(String(60), default="")
+    stock_qty: Mapped[str] = mapped_column(String(30), default="0")  # Decimal como texto
+    min_stock: Mapped[str] = mapped_column(String(30), default="0")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class InvoiceRow(Base):
+    __tablename__ = "invoices"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    favorecido_id: Mapped[int | None] = mapped_column(ForeignKey("favorecidos.id"), nullable=True)
+    issue_date: Mapped[str] = mapped_column(String(10), default="")
+    due_date: Mapped[str] = mapped_column(String(10), default="")
+    status: Mapped[str] = mapped_column(String(12), default="draft")
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
+    cost_center_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cost_centers.id"), nullable=True
+    )
+    notes: Mapped[str] = mapped_column(Text, default="")
+    pix_key: Mapped[str] = mapped_column(String(120), default="")
+    discount_amount: Mapped[int] = mapped_column(Integer, default=0)  # centavos
+
+    items: Mapped[list[InvoiceItemRow]] = relationship(
+        back_populates="invoice", cascade="all, delete-orphan"
+    )
+
+
+class InvoiceItemRow(Base):
+    __tablename__ = "invoice_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id"))
+    catalog_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("catalog_items.id"), nullable=True
+    )
+    time_entry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("time_entries.id"), nullable=True
+    )
+    description: Mapped[str] = mapped_column(String(240), default="")
+    kind: Mapped[str] = mapped_column(String(12), default="custom")
+    qty: Mapped[str] = mapped_column(String(30), default="1")  # Decimal como texto
+    unit_price: Mapped[int] = mapped_column(Integer, default=0)  # centavos
+    tax_code: Mapped[str] = mapped_column(String(60), default="")
+
+    invoice: Mapped[InvoiceRow] = relationship(back_populates="items")
+
+
+class TimeEntryRow(Base):
+    __tablename__ = "time_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    favorecido_id: Mapped[int | None] = mapped_column(ForeignKey("favorecidos.id"), nullable=True)
+    cost_center_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cost_centers.id"), nullable=True
+    )
+    description: Mapped[str] = mapped_column(String(240), default="")
+    work_date: Mapped[str] = mapped_column(String(10), default="")
+    hours: Mapped[str] = mapped_column(String(30), default="0")  # Decimal como texto
+    hourly_rate: Mapped[int] = mapped_column(Integer, default=0)  # centavos/hora
+    invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), nullable=True)
 
 
 class CostCenterRow(Base):

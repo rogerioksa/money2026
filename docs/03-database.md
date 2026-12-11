@@ -34,6 +34,24 @@ do schema em `PRAGMA user_version`.
   annual), `installment_no` e `installment_total`. Títulos avulsos usam
   `recurrence_id = ""`, `installment_no = 1` e `installment_total = 1`; índice
   `ix_titles_recurrence_id` apoia a listagem/exclusão da série.
+  `invoice_id` aponta para a fatura (Business) que originou o título.
+- **favorecidos** — `id, profile_id, name, kind (customer|supplier|both),
+  document, phone, email, notes, active, payment_terms_days, credit_limit`
+  (centavos). Clientes/fornecedores do perfil; exclusão é recusada quando há
+  títulos, faturas ou horas vinculados.
+- **catalog_items** — `id, profile_id, name, kind (product|service), unit_price`
+  (centavos), `unit, description, tax_code, stock_qty, min_stock` (quantidades
+  como `Decimal` em texto), `active`.
+- **invoices** — `id, profile_id, favorecido_id, issue_date, due_date,
+  status (draft|open|partial|paid|cancelled — status gravado; `partial`/`paid`
+  são derivados do título vinculado), account_id, category_id, cost_center_id,
+  notes, pix_key, discount_amount` (centavos).
+- **invoice_items** — `id, invoice_id, catalog_item_id, time_entry_id,
+  description, kind, qty` (`Decimal` em texto), `unit_price` (centavos),
+  `tax_code`. Totais são calculados dos itens (nunca do payload do cliente).
+- **time_entries** — `id, profile_id, favorecido_id, cost_center_id, description,
+  work_date, hours` (`Decimal` em texto), `hourly_rate` (centavos/hora),
+  `invoice_id` (preenchido ao virar item de fatura).
 - **users** — `id, username (único), password_hash, salt`. Senha nunca em claro
   (PBKDF2-SHA256, `services/auth.py`).
 - **purpose_cycles** — `id, profile_id, text, reason, start_date (ISO),

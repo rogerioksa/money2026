@@ -16,18 +16,29 @@ from money99.db.models import (
     AccountRow,
     AnnualBudgetRow,
     BudgetRow,
+    CatalogItemRow,
     CategoryRow,
     CostCenterRow,
     FavorecidoRow,
+    InvoiceItemRow,
+    InvoiceRow,
     ProfileRow,
     PurposeCheckinRow,
     PurposeCycleRow,
     SplitRow,
+    TimeEntryRow,
     TitleRow,
     TransactionRow,
     UserRow,
 )
 from money99.domain.account import Account, AccountType
+from money99.domain.business import (
+    CatalogItem,
+    Invoice,
+    InvoiceItem,
+    TimeEntry,
+    parse_qty,
+)
 from money99.domain.cost_center import CostCenter
 from money99.domain.favorecido import Favorecido
 from money99.domain.profile import Profile, ProfileKind
@@ -45,6 +56,9 @@ _SCOPED_TABLES = (
     TitleRow,
     AnnualBudgetRow,
     PurposeCycleRow,
+    CatalogItemRow,
+    InvoiceRow,
+    TimeEntryRow,
 )
 
 
@@ -638,6 +652,7 @@ class Repository:
             recurrence_interval=title.recurrence_interval,
             installment_no=title.installment_no,
             installment_total=title.installment_total,
+            invoice_id=title.invoice_id,
         )
         self.session.add(row)
         self.session.flush()
@@ -667,6 +682,7 @@ class Repository:
         row.recurrence_interval = title.recurrence_interval
         row.installment_no = title.installment_no
         row.installment_total = title.installment_total
+        row.invoice_id = title.invoice_id
         return self._to_title(row)
 
     def delete_title(self, title_id: int) -> None:
@@ -728,6 +744,7 @@ class Repository:
             recurrence_interval=row.recurrence_interval or "",
             installment_no=row.installment_no or 1,
             installment_total=row.installment_total or 1,
+            invoice_id=row.invoice_id,
         )
 
     # --- favorecidos ---
@@ -754,6 +771,8 @@ class Repository:
             email=_norm_text(favorecido.email),
             notes=_norm_text(favorecido.notes),
             active=favorecido.active,
+            payment_terms_days=favorecido.payment_terms_days,
+            credit_limit=favorecido.credit_limit,
         )
         self.session.add(row)
         self.session.flush()
@@ -772,12 +791,35 @@ class Repository:
         row.email = _norm_text(favorecido.email)
         row.notes = _norm_text(favorecido.notes)
         row.active = favorecido.active
+        row.payment_terms_days = favorecido.payment_terms_days
+        row.credit_limit = favorecido.credit_limit
         return self._to_favorecido(row)
 
     def delete_favorecido(self, favorecido_id: int) -> None:
         row = self.session.get(FavorecidoRow, favorecido_id)
         if row is None:
             raise LookupError(f"favorecido {favorecido_id} não encontrado")
+        referenced = (
+            self.session.scalar(
+                select(func.count()).select_from(TitleRow).where(
+                    TitleRow.favorecido_id == favorecido_id
+                )
+            )
+            or self.session.scalar(
+                select(func.count()).select_from(InvoiceRow).where(
+                    InvoiceRow.favorecido_id == favorecido_id
+                )
+            )
+            or self.session.scalar(
+                select(func.count()).select_from(TimeEntryRow).where(
+                    TimeEntryRow.favorecido_id == favorecido_id
+                )
+            )
+        )
+        if referenced:
+            raise ValueError(
+                "favorecido está vinculado a títulos, faturas ou horas e não pode ser excluído"
+            )
         self.session.delete(row)
 
     def _to_favorecido(self, row: FavorecidoRow) -> Favorecido:
@@ -790,6 +832,271 @@ class Repository:
             email=row.email or "",
             notes=row.notes or "",
             active=bool(row.active),
+            payment_terms_days=row.payment_terms_days or 0,
+            credit_limit=row.credit_limit or 0,
+        )
+
+    # --- negócio: catálogo, faturas e horas ---
+
+    def list_catalog_items(self, *, active_only: bool = False) -> list[CatalogItem]:
+        stmt = select(CatalogItemRow).order_by(CatalogItemRow.name)
+        stmt = self._scope(stmt, CatalogItemRow)
+        if active_only:
+            stmt = stmt.where(CatalogItemRow.active.is_(True))
+        return [self._to_catalog_item(row) for row in self.session.scalars(stmt)]
+
+    def get_catalog_item(self, item_id: int) -> CatalogItem:
+        row = self.session.get(CatalogItemRow, item_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"item {item_id} não encontrado")
+        return self._to_catalog_item(row)
+
+    def add_catalog_item(self, item: CatalogItem) -> CatalogItem:
+        row = CatalogItemRow(
+            profile_id=self.profile_id,
+            name=_norm_text(item.name),
+            kind=item.kind,
+            unit_price=item.unit_price,
+            unit=_norm_text(item.unit or "UN"),
+            description=_norm_text(item.description),
+            tax_code=item.tax_code or "",
+            stock_qty=str(item.stock_qty),
+            min_stock=str(item.min_stock),
+            active=item.active,
+        )
+        self.session.add(row)
+        self.session.flush()
+        return self._to_catalog_item(row)
+
+    def update_catalog_item(self, item: CatalogItem) -> CatalogItem:
+        if item.id is None:
+            raise ValueError("item sem id")
+        row = self.session.get(CatalogItemRow, item.id)
+        if row is None:
+            raise LookupError(f"item {item.id} não encontrado")
+        row.name = _norm_text(item.name)
+        row.kind = item.kind
+        row.unit_price = item.unit_price
+        row.unit = _norm_text(item.unit or "UN")
+        row.description = _norm_text(item.description)
+        row.tax_code = item.tax_code or ""
+        row.stock_qty = str(item.stock_qty)
+        row.min_stock = str(item.min_stock)
+        row.active = item.active
+        self.session.flush()
+        return self._to_catalog_item(row)
+
+    def delete_catalog_item(self, item_id: int) -> None:
+        row = self.session.get(CatalogItemRow, item_id)
+        if row is None:
+            raise LookupError(f"item {item_id} não encontrado")
+        referenced = self.session.scalar(
+            select(func.count()).select_from(InvoiceItemRow).where(
+                InvoiceItemRow.catalog_item_id == item_id
+            )
+        )
+        if referenced:
+            raise ValueError("item está vinculado a itens de fatura e não pode ser excluído")
+        self.session.delete(row)
+
+    def adjust_catalog_stock(self, item_id: int, delta) -> CatalogItem:
+        """Soma `delta` (Decimal) ao estoque do item (baixa/restauro de fatura)."""
+        row = self.session.get(CatalogItemRow, item_id)
+        if row is None:
+            raise LookupError(f"item {item_id} não encontrado")
+        new_qty = parse_qty(row.stock_qty or "0") + parse_qty(delta)
+        row.stock_qty = str(new_qty)
+        self.session.flush()
+        return self._to_catalog_item(row)
+
+    def _to_catalog_item(self, row: CatalogItemRow) -> CatalogItem:
+        return CatalogItem(
+            id=row.id,
+            name=row.name or "",
+            kind=row.kind or "product",
+            unit_price=row.unit_price or 0,
+            unit=row.unit or "UN",
+            description=row.description or "",
+            tax_code=row.tax_code or "",
+            stock_qty=row.stock_qty or "0",
+            min_stock=row.min_stock or "0",
+            active=bool(row.active),
+        )
+
+    def add_invoice(self, invoice: Invoice) -> Invoice:
+        row = InvoiceRow(
+            profile_id=self.profile_id,
+            favorecido_id=invoice.favorecido_id,
+            issue_date=invoice.issue_date or "",
+            due_date=invoice.due_date or "",
+            status=invoice.status,
+            account_id=invoice.account_id,
+            category_id=invoice.category_id,
+            cost_center_id=invoice.cost_center_id,
+            notes=_norm_text(invoice.notes),
+            pix_key=invoice.pix_key or "",
+            discount_amount=invoice.discount_amount,
+        )
+        self.session.add(row)
+        self.session.flush()
+        for item in invoice.items:
+            self.session.add(InvoiceItemRow(
+                invoice_id=row.id,
+                catalog_item_id=item.catalog_item_id,
+                time_entry_id=item.time_entry_id,
+                description=_norm_text(item.description),
+                kind=item.kind,
+                qty=str(item.qty),
+                unit_price=item.unit_price,
+                tax_code=item.tax_code or "",
+            ))
+        self.session.flush()
+        return self._to_invoice(row)
+
+    def get_invoice(self, invoice_id: int) -> Invoice:
+        row = self.session.get(InvoiceRow, invoice_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"fatura {invoice_id} não encontrada")
+        return self._to_invoice(row)
+
+    def list_invoices(
+        self, *, favorecido_id: int | None = None, status: str | None = None
+    ) -> list[Invoice]:
+        stmt = (
+            select(InvoiceRow)
+            .order_by(InvoiceRow.issue_date.desc(), InvoiceRow.id.desc())
+        )
+        stmt = self._scope(stmt, InvoiceRow)
+        if favorecido_id is not None:
+            stmt = stmt.where(InvoiceRow.favorecido_id == favorecido_id)
+        if status:
+            stmt = stmt.where(InvoiceRow.status == status)
+        return [self._to_invoice(row) for row in self.session.scalars(stmt)]
+
+    def update_invoice(self, invoice: Invoice) -> Invoice:
+        """Atualiza cabeçalho/valores de uma fatura (itens são imutáveis)."""
+        if invoice.id is None:
+            raise ValueError("fatura sem id")
+        row = self.session.get(InvoiceRow, invoice.id)
+        if row is None:
+            raise LookupError(f"fatura {invoice.id} não encontrada")
+        row.favorecido_id = invoice.favorecido_id
+        row.issue_date = invoice.issue_date or ""
+        row.due_date = invoice.due_date or ""
+        row.status = invoice.status
+        row.account_id = invoice.account_id
+        row.category_id = invoice.category_id
+        row.cost_center_id = invoice.cost_center_id
+        row.notes = _norm_text(invoice.notes)
+        row.pix_key = invoice.pix_key or ""
+        row.discount_amount = invoice.discount_amount
+        self.session.flush()
+        return self._to_invoice(row)
+
+    def delete_invoice(self, invoice_id: int) -> None:
+        row = self.session.get(InvoiceRow, invoice_id)
+        if row is None:
+            raise LookupError(f"fatura {invoice_id} não encontrada")
+        self.session.delete(row)
+
+    def _to_invoice(self, row: InvoiceRow) -> Invoice:
+        items = [
+            InvoiceItem(
+                id=item_row.id,
+                description=item_row.description or "",
+                qty=item_row.qty or "1",
+                unit_price=item_row.unit_price or 0,
+                kind=item_row.kind or "custom",
+                catalog_item_id=item_row.catalog_item_id,
+                time_entry_id=item_row.time_entry_id,
+                tax_code=item_row.tax_code or "",
+            )
+            for item_row in sorted(row.items, key=lambda r: r.id or 0)
+        ]
+        return Invoice(
+            id=row.id,
+            favorecido_id=row.favorecido_id,
+            issue_date=row.issue_date or "",
+            due_date=row.due_date or "",
+            status=row.status or "draft",
+            account_id=row.account_id,
+            category_id=row.category_id,
+            cost_center_id=row.cost_center_id,
+            notes=row.notes or "",
+            pix_key=row.pix_key or "",
+            discount_amount=row.discount_amount or 0,
+            items=items,
+        )
+
+    def list_time_entries(
+        self, *, favorecido_id: int | None = None, only_unbilled: bool = False
+    ) -> list[TimeEntry]:
+        stmt = (
+            select(TimeEntryRow)
+            .order_by(TimeEntryRow.work_date.desc(), TimeEntryRow.id.desc())
+        )
+        stmt = self._scope(stmt, TimeEntryRow)
+        if favorecido_id is not None:
+            stmt = stmt.where(TimeEntryRow.favorecido_id == favorecido_id)
+        if only_unbilled:
+            stmt = stmt.where(TimeEntryRow.invoice_id.is_(None))
+        return [self._to_time_entry(row) for row in self.session.scalars(stmt)]
+
+    def get_time_entry(self, entry_id: int) -> TimeEntry:
+        row = self.session.get(TimeEntryRow, entry_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"apontamento {entry_id} não encontrado")
+        return self._to_time_entry(row)
+
+    def add_time_entry(self, entry: TimeEntry) -> TimeEntry:
+        row = TimeEntryRow(
+            profile_id=self.profile_id,
+            favorecido_id=entry.favorecido_id,
+            cost_center_id=entry.cost_center_id,
+            description=_norm_text(entry.description),
+            work_date=entry.work_date,
+            hours=str(entry.hours),
+            hourly_rate=entry.hourly_rate,
+            invoice_id=entry.invoice_id,
+        )
+        self.session.add(row)
+        self.session.flush()
+        return self._to_time_entry(row)
+
+    def update_time_entry(self, entry: TimeEntry) -> TimeEntry:
+        if entry.id is None:
+            raise ValueError("apontamento sem id")
+        row = self.session.get(TimeEntryRow, entry.id)
+        if row is None:
+            raise LookupError(f"apontamento {entry.id} não encontrado")
+        row.favorecido_id = entry.favorecido_id
+        row.cost_center_id = entry.cost_center_id
+        row.description = _norm_text(entry.description)
+        row.work_date = entry.work_date
+        row.hours = str(entry.hours)
+        row.hourly_rate = entry.hourly_rate
+        row.invoice_id = entry.invoice_id
+        self.session.flush()
+        return self._to_time_entry(row)
+
+    def delete_time_entry(self, entry_id: int) -> None:
+        row = self.session.get(TimeEntryRow, entry_id)
+        if row is None:
+            raise LookupError(f"apontamento {entry_id} não encontrado")
+        if row.invoice_id is not None:
+            raise ValueError("apontamento já faturado não pode ser excluído")
+        self.session.delete(row)
+
+    def _to_time_entry(self, row: TimeEntryRow) -> TimeEntry:
+        return TimeEntry(
+            id=row.id,
+            favorecido_id=row.favorecido_id,
+            cost_center_id=row.cost_center_id,
+            description=row.description or "",
+            work_date=row.work_date or "",
+            hours=row.hours or "0",
+            hourly_rate=row.hourly_rate or 0,
+            invoice_id=row.invoice_id,
         )
 
     # --- centros de custo ---

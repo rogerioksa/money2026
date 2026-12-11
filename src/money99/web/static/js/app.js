@@ -256,7 +256,7 @@ function initTheme() {
 function updateNavForProfile() {
   const profile = currentProfile();
   const isBusiness = Boolean(profile && profile.kind === "business");
-  document.querySelectorAll('#main-nav a[href="#/mei"]').forEach((el) => {
+  document.querySelectorAll('#main-nav a[href="#/mei"], #main-nav a[href="#/business"]').forEach((el) => {
     el.style.display = isBusiness ? "" : "none";
   });
 }
@@ -2933,6 +2933,563 @@ function renderImportPreview(transactions, accountId, skipped = 0) {
   });
 }
 
+// ---------- vista: business (hub + contatos/catálogo/faturas) ----------
+
+const BUSINESS_TABS = [
+  { key: "faturas", href: "#/faturas", label: "Faturas", hint: "emitir e cobrar" },
+  { key: "contatos", href: "#/contatos", label: "Contatos", hint: "clientes e fornecedores" },
+  { key: "catalogo", href: "#/catalogo", label: "Catálogo", hint: "produtos e serviços" },
+  { key: "hub", href: "#/business", label: "Horas", hint: "apontamentos" },
+];
+
+function businessTabs(active) {
+  const items = BUSINESS_TABS.map((step) => {
+    const isActive = step.key === active;
+    return `
+      <a class="flow-tab ${isActive ? "active" : ""}" href="${step.href}"
+         ${isActive ? 'aria-current="page"' : ""}>
+        <span class="flow-tab-text">${step.label}<small>${step.hint}</small></span>
+      </a>`;
+  }).join("");
+  return `
+    <nav class="flow-tabs" aria-label="Business">
+      <span class="flow-title">Business</span>
+      ${items}
+    </nav>`;
+}
+
+function ensureBusinessView() {
+  const profile = currentProfile();
+  if (profile && profile.kind === "business") return true;
+  app.innerHTML = `
+    <h2>Business</h2>
+    <p class="placeholder">O perfil atual não é empresarial. Crie ou selecione um
+      perfil empresarial em <a href="#/config">Config</a> para usar os recursos do negócio.</p>`;
+  return false;
+}
+
+const moneyOrZero = (value) => parseBRL(value) ?? 0;
+const qtyNumber = (value) => {
+  const n = parseFloat(String(value ?? "").replace(/\./g, "").replace(",", "."));
+  return Number.isFinite(n) ? n : 0;
+};
+const INVOICE_STATUS_LABELS = {
+  draft: "Rascunho", open: "Em aberto", partial: "Parcial",
+  paid: "Paga", cancelled: "Cancelada",
+};
+
+async function viewBusiness() {
+  if (!ensureBusinessView()) return;
+  const [catalog, entries, invoices] = await Promise.all([
+    api("/api/catalog").catch(() => []),
+    api("/api/time-entries?unbilled=1").catch(() => []),
+    api("/api/invoices").catch(() => []),
+  ]);
+  const favs = await api("/api/favorecidos").catch(() => []);
+  const favName = (id) => (favs || []).find((f) => f.id === id)?.name || "—";
+  const lowStock = (catalog || []).filter((i) => i.low_stock);
+  const overdueInvoices = (invoices || []).filter(
+    (i) => (i.status === "open" || i.status === "partial") && i.due_date < todayISO()
+  );
+  const lowRows = lowStock.map((i) => `
+    <tr><td>${esc(i.name)}</td>
+      <td class="num">${esc(i.stock_qty)} ${esc(i.unit)}</td>
+      <td class="num">${esc(i.min_stock)}</td></tr>`).join("");
+  const entryRows = (entries || []).map((e) => `
+    <tr data-entry-id="${e.id}">
+      <td>${fmtDate(e.work_date)}</td>
+      <td>${esc(e.description)}</td>
+      <td>${esc(favName(e.favorecido_id))}</td>
+      <td class="num">${esc(e.hours)}h</td>
+      <td class="num">${fmtMinor(e.amount)}</td>
+      <td class="cell-actions">
+        <button class="btn-link danger" data-action="delete-entry">Excluir</button>
+      </td>
+    </tr>`).join("");
+  const unbilledTotal = (entries || []).reduce((s, e) => s + (e.amount || 0), 0);
+
+  app.innerHTML = `
+    ${businessTabs("hub")}
+    <h2>Business</h2>
+    <div class="cards">
+      <div class="card"><span class="card-label">Faturas em aberto vencidas</span>
+        <span class="card-value ${overdueInvoices.length ? "neg" : ""}">${overdueInvoices.length}</span>
+        <span class="card-hint"><a class="btn-link" href="#/faturas">Ver faturas</a></span></div>
+      <div class="card"><span class="card-label">Horas não faturadas</span>
+        <span class="card-value">${fmtMinor(unbilledTotal)}</span>
+        <span class="card-hint">${(entries || []).length} apontamento(s) aguardando cobrança</span></div>
+      <div class="card"><span class="card-label">Itens em estoque baixo</span>
+        <span class="card-value ${lowStock.length ? "neg" : ""}">${lowStock.length}</span>
+        <span class="card-hint"><a class="btn-link" href="#/catalogo">Ver catálogo</a></span></div>
+    </div>
+
+    <h3>Apontar horas</h3>
+    <form id="time-entry-form" class="form-row form-flex">
+      <label>Cliente <select name="favorecido_id">
+        <option value="">— nenhum —</option>
+        ${selectOptions(favs)}
+      </select></label>
+      <label>Projeto/descrição <input name="description" required maxlength="240"></label>
+      <label>Data <input type="date" name="work_date" value="${todayISO()}" required></label>
+      <label>Horas <input name="hours" value="1" class="num" required></label>
+      <label>Valor/hora <input name="hourly_rate" value="0,00" class="num"></label>
+      <button type="submit">Apontar</button>
+    </form>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Data</th><th>Projeto</th><th>Cliente</th><th class="num">Horas</th>
+          <th class="num">Valor</th><th></th></tr></thead>
+        <tbody>${entryRows || '<tr><td colspan="6" class="placeholder">Nenhuma hora não faturada.</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <h3>Estoque baixo</h3>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Item</th><th class="num">Estoque</th><th class="num">Mínimo</th></tr></thead>
+        <tbody>${lowRows || '<tr><td colspan="3" class="placeholder">Nenhum item abaixo do mínimo.</td></tr>'}</tbody>
+      </table>
+    </div>`;
+
+  document.getElementById("time-entry-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      await api("/api/time-entries", {
+        method: "POST",
+        body: JSON.stringify({
+          favorecido_id: f.favorecido_id.value ? Number(f.favorecido_id.value) : null,
+          description: f.description.value,
+          work_date: f.work_date.value,
+          hours: f.hours.value,
+          hourly_rate: moneyOrZero(f.hourly_rate.value),
+        }),
+      });
+      toast("Hora apontada!");
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+  app.querySelectorAll("tr[data-entry-id]").forEach((tr) => {
+    tr.querySelector('[data-action="delete-entry"]').addEventListener("click", async () => {
+      if (!confirmAction("Excluir este apontamento de horas?")) return;
+      try {
+        await api(`/api/time-entries/${tr.dataset.entryId}`, { method: "DELETE" });
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
+async function viewContacts() {
+  if (!ensureBusinessView()) return;
+  const favs = await api("/api/favorecidos").catch(() => []);
+  const kindLabels = { customer: "Cliente", supplier: "Fornecedor", both: "Cliente/fornecedor" };
+  const rows = (favs || []).map((f) => `
+    <tr data-id="${f.id}">
+      <td>${esc(f.name)}</td>
+      <td>${kindLabels[f.kind] || esc(f.kind)}</td>
+      <td>${esc(f.document || "—")}</td>
+      <td>${esc(f.phone || "—")}${f.email ? `<br><span class="muted">${esc(f.email)}</span>` : ""}</td>
+      <td class="num">${f.payment_terms_days ? `${f.payment_terms_days} dia(s)` : "—"}</td>
+      <td class="num">${f.credit_limit ? fmtMinor(f.credit_limit) : "—"}</td>
+      <td class="cell-actions">
+        <button class="btn-link" data-action="statement">Demonstrativo</button>
+        <button class="btn-link" data-action="edit">Editar</button>
+        <button class="btn-link danger" data-action="delete">Excluir</button>
+      </td>
+    </tr>`).join("");
+
+  app.innerHTML = `
+    ${businessTabs("contatos")}
+    <h2>Contatos</h2>
+    <p class="section-caption">Clientes e fornecedores do negócio. O demonstrativo
+      mostra títulos e faturas em aberto; o prazo vira sugestão de vencimento em faturas novas.</p>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Nome</th><th>Tipo</th><th>Documento</th><th>Contato</th>
+          <th class="num">Prazo</th><th class="num">Limite de crédito</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="7" class="placeholder">Nenhum contato. Cadastre o primeiro abaixo.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <h3 id="fav-form-title">Novo contato</h3>
+    <form id="fav-form" class="form-row form-flex">
+      <label>Nome <input name="name" required maxlength="160"></label>
+      <label>Tipo
+        <select name="kind">
+          <option value="customer">Cliente</option>
+          <option value="supplier">Fornecedor</option>
+          <option value="both">Cliente/fornecedor</option>
+        </select>
+      </label>
+      <label>Documento <input name="document" maxlength="20"></label>
+      <label>Telefone <input name="phone" maxlength="40"></label>
+      <label>E-mail <input name="email" type="email" maxlength="160"></label>
+      <label>Prazo (dias) <input name="payment_terms_days" type="number" min="0" value="0" class="num"></label>
+      <label>Limite de crédito <input name="credit_limit" value="0,00" class="num"></label>
+      <label>Observações <input name="notes" maxlength="240"></label>
+      <button type="submit">Salvar contato</button>
+      <button type="button" class="btn-link" id="fav-cancel-edit" hidden>Cancelar edição</button>
+    </form>`;
+
+  let editingFavId = null;
+  const form = document.getElementById("fav-form");
+  const formTitle = document.getElementById("fav-form-title");
+  const cancelEditBtn = document.getElementById("fav-cancel-edit");
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const payload = {
+      name: form.name.value,
+      kind: form.kind.value,
+      document: form.document.value,
+      phone: form.phone.value,
+      email: form.email.value,
+      notes: form.notes.value,
+      payment_terms_days: Number(form.payment_terms_days.value || 0),
+      credit_limit: moneyOrZero(form.credit_limit.value),
+    };
+    try {
+      if (editingFavId !== null) {
+        await api(`/api/favorecidos/${editingFavId}`, { method: "PUT", body: JSON.stringify(payload) });
+        toast("Contato atualizado!");
+      } else {
+        await api("/api/favorecidos", { method: "POST", body: JSON.stringify(payload) });
+        toast("Contato criado!");
+      }
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+  cancelEditBtn.addEventListener("click", () => navigate());
+  app.querySelectorAll("tr[data-id]").forEach((tr) => {
+    const fav = (favs || []).find((f) => f.id === Number(tr.dataset.id));
+    if (!fav) return;
+    tr.querySelector('[data-action="statement"]').addEventListener("click", () => {
+      openReport(`/reports/customer-statement?favorecido_id=${fav.id}`);
+    });
+    tr.querySelector('[data-action="edit"]').addEventListener("click", () => {
+      editingFavId = fav.id;
+      form.name.value = fav.name || "";
+      form.kind.value = fav.kind || "customer";
+      form.document.value = fav.document || "";
+      form.phone.value = fav.phone || "";
+      form.email.value = fav.email || "";
+      form.notes.value = fav.notes || "";
+      form.payment_terms_days.value = fav.payment_terms_days || 0;
+      form.credit_limit.value = fmtMinor(fav.credit_limit || 0);
+      formTitle.textContent = "Editar contato";
+      cancelEditBtn.hidden = false;
+      form.name.focus();
+    });
+    tr.querySelector('[data-action="delete"]').addEventListener("click", async () => {
+      if (!confirmAction(`Excluir ${fav.name}?`)) return;
+      try {
+        await api(`/api/favorecidos/${fav.id}`, { method: "DELETE" });
+        toast("Contato excluído.");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
+async function viewCatalog() {
+  if (!ensureBusinessView()) return;
+  const items = await api("/api/catalog").catch(() => []);
+  const rows = (items || []).map((i) => `
+    <tr data-id="${i.id}"${i.low_stock ? ' class="low-stock-row"' : ""}>
+      <td>${esc(i.name)}</td>
+      <td>${i.kind === "service" ? "Serviço" : "Produto"}</td>
+      <td class="num">${fmtMinor(i.unit_price)}</td>
+      <td class="num">${i.kind === "product" ? `${esc(i.stock_qty)} ${esc(i.unit)}` : "—"}</td>
+      <td class="num">${i.kind === "product" ? esc(i.min_stock) : "—"}</td>
+      <td>${esc(i.tax_code || "—")}</td>
+      <td class="cell-actions">
+        <button class="btn-link" data-action="edit">Editar</button>
+        <button class="btn-link danger" data-action="delete">Excluir</button>
+      </td>
+    </tr>`).join("");
+
+  app.innerHTML = `
+    ${businessTabs("catalogo")}
+    <h2>Catálogo</h2>
+    <p class="section-caption">Produtos e serviços para montar faturas. O estoque
+      baixa automaticamente ao emitir uma fatura com produto.</p>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Nome</th><th>Tipo</th><th class="num">Preço</th>
+          <th class="num">Estoque</th><th class="num">Mínimo</th><th>Imposto</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="7" class="placeholder">Nenhum item. Cadastre o primeiro abaixo.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <h3 id="catalog-form-title">Novo item</h3>
+    <form id="catalog-form" class="form-row form-flex">
+      <label>Nome <input name="name" required maxlength="160"></label>
+      <label>Tipo
+        <select name="kind">
+          <option value="product">Produto</option>
+          <option value="service">Serviço</option>
+        </select>
+      </label>
+      <label>Preço <input name="unit_price" value="0,00" class="num"></label>
+      <label>Unidade <input name="unit" value="UN" maxlength="20"></label>
+      <label>Estoque <input name="stock_qty" value="0" class="num"></label>
+      <label>Estoque mínimo <input name="min_stock" value="0" class="num"></label>
+      <label>Incidência de imposto <input name="tax_code" maxlength="60" placeholder="ex.: CST 010"></label>
+      <label>Descrição <input name="description" maxlength="240"></label>
+      <button type="submit">Salvar item</button>
+      <button type="button" class="btn-link" id="catalog-cancel-edit" hidden>Cancelar edição</button>
+    </form>`;
+
+  let editingId = null;
+  const form = document.getElementById("catalog-form");
+  const formTitle = document.getElementById("catalog-form-title");
+  const cancelEditBtn = document.getElementById("catalog-cancel-edit");
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const payload = {
+      name: form.name.value,
+      kind: form.kind.value,
+      unit_price: moneyOrZero(form.unit_price.value),
+      unit: form.unit.value || "UN",
+      stock_qty: form.stock_qty.value || "0",
+      min_stock: form.min_stock.value || "0",
+      tax_code: form.tax_code.value,
+      description: form.description.value,
+    };
+    try {
+      if (editingId !== null) {
+        await api(`/api/catalog/${editingId}`, { method: "PUT", body: JSON.stringify(payload) });
+        toast("Item atualizado!");
+      } else {
+        await api("/api/catalog", { method: "POST", body: JSON.stringify(payload) });
+        toast("Item criado!");
+      }
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+  cancelEditBtn.addEventListener("click", () => navigate());
+  app.querySelectorAll("tr[data-id]").forEach((tr) => {
+    const item = (items || []).find((i) => i.id === Number(tr.dataset.id));
+    if (!item) return;
+    tr.querySelector('[data-action="edit"]').addEventListener("click", () => {
+      editingId = item.id;
+      form.name.value = item.name || "";
+      form.kind.value = item.kind || "product";
+      form.unit_price.value = fmtMinor(item.unit_price || 0);
+      form.unit.value = item.unit || "UN";
+      form.stock_qty.value = item.stock_qty || "0";
+      form.min_stock.value = item.min_stock || "0";
+      form.tax_code.value = item.tax_code || "";
+      form.description.value = item.description || "";
+      formTitle.textContent = "Editar item";
+      cancelEditBtn.hidden = false;
+      form.name.focus();
+    });
+    tr.querySelector('[data-action="delete"]').addEventListener("click", async () => {
+      if (!confirmAction(`Excluir ${item.name}?`)) return;
+      try {
+        await api(`/api/catalog/${item.id}`, { method: "DELETE" });
+        toast("Item excluído.");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
+async function viewInvoices() {
+  if (!ensureBusinessView()) return;
+  const [invoices, favs, catalog, entries] = await Promise.all([
+    api("/api/invoices").catch(() => []),
+    api("/api/favorecidos").catch(() => []),
+    api("/api/catalog?active_only=1").catch(() => []),
+    api("/api/time-entries?unbilled=1").catch(() => []),
+  ]);
+  const favById = new Map((favs || []).map((f) => [f.id, f]));
+  const rows = (invoices || []).map((inv) => `
+    <tr data-invoice-id="${inv.id}">
+      <td>#${inv.id}</td>
+      <td>${esc(favById.get(inv.favorecido_id)?.name || "—")}</td>
+      <td>${fmtDate(inv.issue_date)}</td>
+      <td>${fmtDate(inv.due_date)}</td>
+      <td class="num">${fmtMinor(inv.total_amount)}</td>
+      <td>${INVOICE_STATUS_LABELS[inv.status] || esc(inv.status)}</td>
+      <td class="cell-actions">
+        ${inv.status === "draft" ? '<button class="btn-link" data-action="emit">Emitir</button>' : ""}
+        <button class="btn-link" data-action="print">Imprimir</button>
+        ${(inv.status === "draft" || inv.status === "open") ? '<button class="btn-link danger" data-action="cancel">Cancelar</button>' : ""}
+        ${inv.status === "draft" ? '<button class="btn-link danger" data-action="delete">Excluir</button>' : ""}
+      </td>
+    </tr>`).join("");
+
+  const itemSpecs = [];
+  const renderItems = () => {
+    const box = document.getElementById("invoice-items");
+    if (!box) return;
+    let total = 0;
+    box.innerHTML = itemSpecs.map((spec, idx) => {
+      const qty = qtyNumber(spec.qty);
+      const line = Math.round(qty * (spec.unit_price || 0));
+      total += line;
+      return `
+        <div class="recon-suggestion">
+          <span>${esc(spec.label)} — ${esc(spec.qty)} × ${fmtMinor(spec.unit_price || 0)} = <b>${fmtMinor(line)}</b></span>
+          <button type="button" class="btn-link danger" data-remove-item="${idx}">Remover</button>
+        </div>`;
+    }).join("") || '<span class="muted">Nenhum item adicionado.</span>';
+    const totalEl = document.getElementById("invoice-items-total");
+    if (totalEl) totalEl.textContent = fmtMinor(total);
+    box.querySelectorAll("[data-remove-item]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        itemSpecs.splice(Number(btn.dataset.removeItem), 1);
+        renderItems();
+      });
+    });
+  };
+
+  app.innerHTML = `
+    ${businessTabs("faturas")}
+    <h2>Faturas</h2>
+    <p class="section-caption">Monte a fatura, salve como rascunho e emita para gerar
+      o título a receber. A baixa acontece no Extrato (Pagar/Receber ou conciliação).</p>
+
+    <form id="invoice-form" class="form-row form-flex">
+      <label>Cliente <select name="favorecido_id" required>
+        <option value="">— escolher —</option>
+        ${selectOptions(favs || [])}
+      </select></label>
+      <label>Emissão <input type="date" name="issue_date" value="${todayISO()}" required></label>
+      <label>Vencimento <input type="date" name="due_date" value="${todayISO()}" required></label>
+      <label>Conta <select name="account_id">
+        <option value="">— sem conta —</option>
+        ${selectOptions(cache.accounts)}
+      </select></label>
+      <label>Categoria <select name="category_id">${categorySelectHtml(null)}</select></label>
+      <label>Chave Pix <input name="pix_key" maxlength="120" placeholder="e-mail, CPF/CNPJ ou telefone"></label>
+      <label>Desconto <input name="discount_amount" value="0,00" class="num"></label>
+      <label>Observações <input name="notes" maxlength="240"></label>
+    </form>
+
+    <div class="form-row form-flex">
+      <label>Do catálogo <select id="invoice-catalog-item">
+        <option value="">— escolher —</option>
+        ${(catalog || []).map((i) => `<option value="${i.id}">${esc(i.name)} — ${fmtMinor(i.unit_price)}</option>`).join("")}
+      </select></label>
+      <label>Qtd. <input id="invoice-catalog-qty" value="1" class="num"></label>
+      <button type="button" class="btn-link" id="invoice-add-catalog">Adicionar item</button>
+      <label>Avulso: descrição <input id="invoice-custom-desc" maxlength="240"></label>
+      <label>Qtd. <input id="invoice-custom-qty" value="1" class="num"></label>
+      <label>Valor <input id="invoice-custom-price" value="0,00" class="num"></label>
+      <label>Imposto <input id="invoice-custom-tax" maxlength="60"></label>
+      <button type="button" class="btn-link" id="invoice-add-custom">Adicionar avulso</button>
+      <label>Hora não faturada <select id="invoice-time-entry">
+        <option value="">— escolher —</option>
+        ${(entries || []).map((e) => `<option value="${e.id}">${esc(e.description)} — ${esc(e.hours)}h × ${fmtMinor(e.hourly_rate)}</option>`).join("")}
+      </select></label>
+      <button type="button" class="btn-link" id="invoice-add-time">Adicionar hora</button>
+    </div>
+    <div id="invoice-items"></div>
+    <p>Subtotal dos itens: <b id="invoice-items-total">R$ 0,00</b></p>
+    <button type="button" class="btn-link" id="invoice-save">Salvar rascunho da fatura</button>
+
+    <h3>Faturas</h3>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Nº</th><th>Cliente</th><th>Emissão</th><th>Vencimento</th>
+          <th class="num">Total</th><th>Status</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="7" class="placeholder">Nenhuma fatura ainda.</td></tr>'}</tbody>
+      </table>
+    </div>`;
+
+  wireCategorySelect(document.querySelector('#invoice-form [name="category_id"]'));
+  renderItems();
+
+  document.getElementById("invoice-add-catalog").addEventListener("click", () => {
+    const sel = document.getElementById("invoice-catalog-item");
+    const item = (catalog || []).find((i) => i.id === Number(sel.value));
+    if (!item) { toast("Escolha um item do catálogo.", true); return; }
+    itemSpecs.push({
+      label: item.name, qty: document.getElementById("invoice-catalog-qty").value || "1",
+      unit_price: item.unit_price, spec: { catalog_item_id: item.id, qty: document.getElementById("invoice-catalog-qty").value || "1" },
+    });
+    renderItems();
+  });
+  document.getElementById("invoice-add-custom").addEventListener("click", () => {
+    const desc = document.getElementById("invoice-custom-desc").value.trim();
+    if (!desc) { toast("Descreva o item avulso.", true); return; }
+    const qty = document.getElementById("invoice-custom-qty").value || "1";
+    const price = moneyOrZero(document.getElementById("invoice-custom-price").value);
+    itemSpecs.push({
+      label: desc, qty, unit_price: price,
+      spec: { description: desc, qty, unit_price: price, tax_code: document.getElementById("invoice-custom-tax").value },
+    });
+    renderItems();
+  });
+  document.getElementById("invoice-add-time").addEventListener("click", () => {
+    const sel = document.getElementById("invoice-time-entry");
+    const entry = (entries || []).find((e) => e.id === Number(sel.value));
+    if (!entry) { toast("Escolha um apontamento não faturado.", true); return; }
+    itemSpecs.push({
+      label: entry.description, qty: entry.hours, unit_price: entry.hourly_rate,
+      spec: { time_entry_id: entry.id },
+    });
+    renderItems();
+  });
+
+  document.getElementById("invoice-save").addEventListener("click", async () => {
+    const form = document.getElementById("invoice-form");
+    if (!itemSpecs.length) { toast("Adicione pelo menos um item.", true); return; }
+    try {
+      await api("/api/invoices", {
+        method: "POST",
+        body: JSON.stringify({
+          favorecido_id: form.favorecido_id.value ? Number(form.favorecido_id.value) : null,
+          issue_date: form.issue_date.value,
+          due_date: form.due_date.value,
+          account_id: form.account_id.value ? Number(form.account_id.value) : null,
+          category_id: form.category_id.value ? Number(form.category_id.value) : null,
+          pix_key: form.pix_key.value,
+          discount_amount: moneyOrZero(form.discount_amount.value),
+          notes: form.notes.value,
+          items: itemSpecs.map((s) => s.spec),
+        }),
+      });
+      toast("Rascunho de fatura salvo!");
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  app.querySelectorAll("tr[data-invoice-id]").forEach((tr) => {
+    const id = Number(tr.dataset.invoiceId);
+    const printBtn = tr.querySelector('[data-action="print"]');
+    if (printBtn) printBtn.addEventListener("click", () => openReport(`/reports/invoice?id=${id}`));
+    const emitBtn = tr.querySelector('[data-action="emit"]');
+    if (emitBtn) emitBtn.addEventListener("click", async () => {
+      if (!confirmAction(`Emitir a fatura #${id}? Será gerado o título a receber.`)) return;
+      try {
+        await api(`/api/invoices/${id}/emit`, { method: "POST" });
+        toast("Fatura emitida — título criado no Extrato!");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+    const cancelBtn = tr.querySelector('[data-action="cancel"]');
+    if (cancelBtn) cancelBtn.addEventListener("click", async () => {
+      if (!confirmAction(`Cancelar a fatura #${id}?`)) return;
+      try {
+        await api(`/api/invoices/${id}/cancel`, { method: "POST" });
+        toast("Fatura cancelada.");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+    const deleteBtn = tr.querySelector('[data-action="delete"]');
+    if (deleteBtn) deleteBtn.addEventListener("click", async () => {
+      if (!confirmAction(`Excluir o rascunho da fatura #${id}?`)) return;
+      try {
+        await api(`/api/invoices/${id}`, { method: "DELETE" });
+        toast("Rascunho excluído.");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+}
+
 // ---------- vista: MEI ----------
 
 async function viewMei() {
@@ -3712,6 +4269,10 @@ const routes = {
   "#/mei": viewMei,
   "#/importar": viewImport,
   "#/config": viewSettings,
+  "#/business": viewBusiness,
+  "#/contatos": viewContacts,
+  "#/catalogo": viewCatalog,
+  "#/faturas": viewInvoices,
 };
 
 // Conta, Extrato e Importar são etapas dentro do menu Movimentação.
@@ -3719,6 +4280,9 @@ const NAV_ALIASES = {
   "#/contas": "#/movimentacao",
   "#/extrato": "#/movimentacao",
   "#/importar": "#/movimentacao",
+  "#/contatos": "#/business",
+  "#/catalogo": "#/business",
+  "#/faturas": "#/business",
 };
 
 function updateNavActive(base) {
@@ -3737,7 +4301,7 @@ async function navigate() {
     "#/carcap": "#/extrato",
     "#/orcamento": "#/relatorios?secao=orcamento",
     "#/centros": "#/extrato",
-    "#/favorecidos": "#/painel",
+    "#/favorecidos": "#/contatos",
   };
   if (legacyRedirects[base]) {
     location.replace(legacyRedirects[base]);

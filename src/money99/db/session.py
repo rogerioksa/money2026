@@ -28,7 +28,7 @@ DEFAULT_CATEGORIES = [
 
 # Versão lógica do schema. Incrementar quando houver migração que exija backup
 # mesmo sem colunas novas (ex.: backfill de dados).
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 BACKUP_PREFIX = "money99-"
 
 _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
@@ -104,6 +104,7 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("recurrence_interval", "VARCHAR(12)"),
         ("installment_no", "INTEGER"),
         ("installment_total", "INTEGER"),
+        ("invoice_id", "INTEGER"),
     ],
     "favorecidos": [
         ("profile_id", "INTEGER"),
@@ -114,6 +115,8 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("email", "VARCHAR(160)"),
         ("notes", "TEXT"),
         ("active", "BOOLEAN"),
+        ("payment_terms_days", "INTEGER"),
+        ("credit_limit", "INTEGER"),
     ],
     "cost_centers": [
         ("profile_id", "INTEGER"),
@@ -276,7 +279,7 @@ def _seed_profiles(engine: Engine) -> None:
         tables = (
             "accounts", "categories", "transactions", "budgets",
             "titles", "favorecidos", "cost_centers", "annual_budgets",
-            "purpose_cycles",
+            "purpose_cycles", "catalog_items", "invoices", "time_entries",
         )
         for table in tables:
             conn.execute(
@@ -312,6 +315,10 @@ _UPPERCASE_COLUMNS: dict[str, tuple[str, ...]] = {
     "transactions": ("description", "notes"),
     "titles": ("description", "favorecido", "notes"),
     "favorecidos": ("name", "document", "phone", "email", "notes"),
+    "catalog_items": ("name", "description"),
+    "invoices": ("notes",),
+    "invoice_items": ("description",),
+    "time_entries": ("description",),
     "cost_centers": ("name",),
     "purpose_cycles": ("text", "reason"),
     "users": ("username",),
@@ -430,6 +437,14 @@ def _migrate(engine: Engine) -> None:
         if inspector.has_table("annual_budgets"):
             conn.execute(text(
                 "UPDATE annual_budgets SET annual_planned = 0 WHERE annual_planned IS NULL"
+            ))
+        if inspector.has_table("favorecidos"):
+            conn.execute(text(
+                "UPDATE favorecidos SET payment_terms_days = 0"
+                " WHERE payment_terms_days IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE favorecidos SET credit_limit = 0 WHERE credit_limit IS NULL"
             ))
         inspector = inspect(conn)
         _uppercase_text_columns(conn, inspector)

@@ -26,6 +26,9 @@ def _serialize(title):
         "account_id": title.account_id,
         "category_id": title.category_id,
         "cost_center_id": title.cost_center_id,
+        "favorecido": title.favorecido,
+        "favorecido_id": title.favorecido_id,
+        "invoice_id": title.invoice_id,
         "notes": title.notes,
         "paid_date": title.paid_date,
         "paid_amount": title.paid_amount,
@@ -62,8 +65,8 @@ def _title_from_payload(payload: dict, repo, existing: Title | None = None) -> T
         cost_center_id=_clean_int(
             pick("cost_center_id", base.cost_center_id if base else None)
         ),
-        favorecido=base.favorecido if base else "",
-        favorecido_id=base.favorecido_id if base else None,
+        favorecido=str(pick("favorecido", base.favorecido if base else "") or ""),
+        favorecido_id=_clean_int(pick("favorecido_id", base.favorecido_id if base else None)),
         notes=str(pick("notes", base.notes if base else "") or ""),
         paid_date=str(pick("paid_date", base.paid_date if base else "") or ""),
         paid_amount=int(pick("paid_amount", base.paid_amount if base else 0) or 0),
@@ -72,6 +75,7 @@ def _title_from_payload(payload: dict, repo, existing: Title | None = None) -> T
         recurrence_interval=base.recurrence_interval if base else "",
         installment_no=base.installment_no if base else 1,
         installment_total=base.installment_total if base else 1,
+        invoice_id=base.invoice_id if base else None,
     )
 
     if title.account_id is not None:
@@ -80,6 +84,8 @@ def _title_from_payload(payload: dict, repo, existing: Title | None = None) -> T
         repo.get_category(title.category_id)
     if title.cost_center_id is not None:
         repo.get_cost_center(title.cost_center_id)
+    if title.favorecido_id is not None:
+        repo.get_favorecido(title.favorecido_id)
     return title
 
 

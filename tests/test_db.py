@@ -462,3 +462,43 @@ def test_migration_adds_transaction_title_link(tmp_path):
             text("SELECT description, title_id FROM transactions")
         ).fetchone()
         assert row == ("ANTIGA", None)
+
+
+def test_migration_adds_business_columns_and_tables(tmp_path):
+    """Banco antigo sem campos Business: migra sem perder favorecidos/títulos."""
+    engine = connect(tmp_path / "legacy_business.sqlite")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE favorecidos ("
+            "id INTEGER PRIMARY KEY, profile_id INTEGER, name VARCHAR(160),"
+            "kind VARCHAR(12), document VARCHAR(20), phone VARCHAR(40),"
+            "email VARCHAR(160), notes TEXT, active BOOLEAN)"
+        ))
+        conn.execute(text(
+            "INSERT INTO favorecidos (profile_id, name, kind) VALUES (NULL, 'ANTIGO', 'customer')"
+        ))
+        conn.execute(text(
+            "CREATE TABLE titles ("
+            "id INTEGER PRIMARY KEY, profile_id INTEGER, type VARCHAR(12),"
+            "description VARCHAR(240), amount INTEGER, due_date VARCHAR(10),"
+            "status VARCHAR(12))"
+        ))
+        conn.execute(text(
+            "INSERT INTO titles (profile_id, type, description, amount, due_date, status)"
+            " VALUES (NULL, 'receivable', 'TITULO ANTIGO', 1000, '2026-01-10', 'open')"
+        ))
+    init_db(engine)
+    with engine.connect() as conn:
+        fav_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(favorecidos)"))}
+        assert {"payment_terms_days", "credit_limit"} <= fav_cols
+        row = conn.execute(text(
+            "SELECT name, payment_terms_days, credit_limit FROM favorecidos"
+        )).fetchone()
+        assert row == ("ANTIGO", 0, 0)
+        title_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(titles)"))}
+        assert "invoice_id" in title_cols
+        for table in ("catalog_items", "invoices", "invoice_items", "time_entries"):
+            exists = conn.execute(text(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=:t"
+            ), {"t": table}).fetchone()
+            assert exists is not None, table

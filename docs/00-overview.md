@@ -66,7 +66,15 @@ webview_pack.spec                 # build do Money2026.exe
 - `#/importar` — preview e importação de extrato QIF/OFX/CSV/texto
   (etapa 3 de Movimentação).
 - `#/mei` — relatórios do MEI: Caderno mensal, faturamento, despesas, lucro,
-  fluxo de caixa anual e limite anual; PDF do mês e do ano.
+  fluxo de caixa anual, limite anual e exportação CSV do ano; PDF do mês e do ano.
+- `#/business` — hub Business (só perfil empresarial): atalhos, estoque baixo,
+  apontamento de horas não faturadas.
+- `#/contatos` — clientes/fornecedores (prazo de pagamento e limite de crédito)
+  e demonstrativo imprimível por cliente.
+- `#/catalogo` — produtos/serviços (preço, unidade, incidência de imposto,
+  estoque e mínimo).
+- `#/faturas` — faturas de cobrança: rascunho com itens de catálogo/avulsos/horas,
+  emissão gera o título a receber (baixa no Extrato), impressão com Pix copia e cola.
 - `#/proposito` — Propósito 90 dias: propósito + porquê, check-ins de leitura
   manhã/noite, sequência, calendário de 90 dias e card no painel.
 
