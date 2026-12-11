@@ -68,7 +68,7 @@ Critério de aceite: fatura→título→baixa sem duplicar lançamento (reusa
 | 3.3 | **Simulador de dívidas** | Serviço puro `domain/debt.py`: tabelas SAC e Price, cenários avalanche/bola de neve com aporte extra, economia de juros e meses (simulação sem persistência na 1ª versão); parcelas de financiamento existentes ganham decomposição juros×principal via `splits` |
 | 3.4 | **Boleto por linha digitável** | Parser do código de barras (DV, fator de vencimento, valor, CNPJ beneficiário) → cria título a pagar; base p/ uma futura captura DDA |
 
-## Fase 4 — Carteira de investimentos (padrão B3)
+## Fase 4 — Carteira de investimentos (padrão B3) (concluída)
 
 | # | Entrega | Detalhes |
 |---|---|---|

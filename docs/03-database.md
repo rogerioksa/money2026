@@ -59,6 +59,14 @@ do schema em `PRAGMA user_version`.
 - **time_entries** — `id, profile_id, favorecido_id, cost_center_id, description,
   work_date, hours` (`Decimal` em texto), `hourly_rate` (centavos/hora),
   `invoice_id` (preenchido ao virar item de fatura).
+- **investment_assets** — `id, profile_id, ticker, name, asset_class
+  (stock|fii|etf|bdr|treasury|cdb|lci|lca), indexator (prefixado|cdi|ipca),
+  contracted_rate` (texto `Decimal`), `current_price` (centavos), `active`;
+  unique por `(profile_id, ticker)`.
+- **investment_events** — `id, profile_id, asset_id, date, type
+  (buy|sell|dividend|jcp|split), qty` (`Decimal` em texto), `unit_price` e
+  `amount` (centavos), `external_id`, `notes`; índice único parcial por
+  `(profile_id, external_id)` quando `external_id <> ''` (idempotência).
 - **users** — `id, username (único), password_hash, salt`. Senha nunca em claro
   (PBKDF2-SHA256, `services/auth.py`).
 - **purpose_cycles** — `id, profile_id, text, reason, start_date (ISO),

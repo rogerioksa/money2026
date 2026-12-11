@@ -21,6 +21,8 @@ from money99.db.models import (
     CategoryRow,
     CostCenterRow,
     FavorecidoRow,
+    InvestmentAssetRow,
+    InvestmentEventRow,
     InvoiceItemRow,
     InvoiceRow,
     ProfileRow,
@@ -43,6 +45,7 @@ from money99.domain.business import (
 )
 from money99.domain.cost_center import CostCenter
 from money99.domain.favorecido import Favorecido
+from money99.domain.investments import InvestmentAsset, InvestmentEvent
 from money99.domain.profile import Profile, ProfileKind
 from money99.domain.purpose import PurposeCheckin, PurposeCycle
 from money99.domain.title import Title
@@ -62,6 +65,8 @@ _SCOPED_TABLES = (
     InvoiceRow,
     TimeEntryRow,
     CardInvoiceRow,
+    InvestmentAssetRow,
+    InvestmentEventRow,
 )
 
 
@@ -160,7 +165,8 @@ class Repository:
             raise ValueError("não é possível excluir o único perfil")
         for model in (AccountRow, TransactionRow, TitleRow, FavorecidoRow,
                       CostCenterRow, BudgetRow, CategoryRow, AnnualBudgetRow,
-                      CatalogItemRow, InvoiceRow, TimeEntryRow, CardInvoiceRow):
+                      CatalogItemRow, InvoiceRow, TimeEntryRow, CardInvoiceRow,
+                      InvestmentAssetRow, InvestmentEventRow):
             used = self.session.scalar(
                 select(func.count()).select_from(model).where(
                     model.profile_id == profile_id
@@ -178,7 +184,7 @@ class Repository:
         for model in (BudgetRow, CategoryRow, CostCenterRow, FavorecidoRow,
                       TitleRow, AnnualBudgetRow, TransactionRow, AccountRow,
                       InvoiceRow, TimeEntryRow, CatalogItemRow,
-                      CardInvoiceRow):
+                      CardInvoiceRow, InvestmentEventRow, InvestmentAssetRow):
             self.session.query(model).filter(model.profile_id == profile_id).delete()
         self.session.delete(row)
 
@@ -1173,6 +1179,140 @@ class Repository:
             period_start=row.period_start or "",
             period_end=row.period_end or "",
             due_date=row.due_date or "",
+        )
+
+    # --- investimentos (B3) ---
+
+    def list_investment_assets(self, *, active_only: bool = False) -> list[InvestmentAsset]:
+        stmt = select(InvestmentAssetRow).order_by(InvestmentAssetRow.ticker)
+        stmt = self._scope(stmt, InvestmentAssetRow)
+        if active_only:
+            stmt = stmt.where(InvestmentAssetRow.active.is_(True))
+        return [self._to_investment_asset(row) for row in self.session.scalars(stmt)]
+
+    def get_investment_asset(self, asset_id: int) -> InvestmentAsset:
+        row = self.session.get(InvestmentAssetRow, asset_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"ativo {asset_id} não encontrado")
+        return self._to_investment_asset(row)
+
+    def get_asset_by_ticker(self, ticker: str) -> InvestmentAsset | None:
+        stmt = select(InvestmentAssetRow).where(
+            InvestmentAssetRow.ticker == str(ticker or "").strip().upper()
+        )
+        stmt = self._scope(stmt, InvestmentAssetRow)
+        row = self.session.scalar(stmt)
+        return self._to_investment_asset(row) if row else None
+
+    def add_investment_asset(self, asset: InvestmentAsset) -> InvestmentAsset:
+        if self.get_asset_by_ticker(asset.ticker) is not None:
+            raise ValueError(f"ativo {asset.ticker} já cadastrado")
+        row = InvestmentAssetRow(
+            profile_id=self.profile_id,
+            ticker=asset.ticker,
+            name=_norm_text(asset.name),
+            asset_class=asset.asset_class,
+            indexator=asset.indexator,
+            contracted_rate=str(asset.contracted_rate),
+            current_price=asset.current_price_cents,
+            active=asset.active,
+        )
+        self.session.add(row)
+        self.session.flush()
+        return self._to_investment_asset(row)
+
+    def update_investment_asset(self, asset: InvestmentAsset) -> InvestmentAsset:
+        if asset.id is None:
+            raise ValueError("ativo sem id")
+        row = self.session.get(InvestmentAssetRow, asset.id)
+        if row is None:
+            raise LookupError(f"ativo {asset.id} não encontrado")
+        row.name = _norm_text(asset.name)
+        row.asset_class = asset.asset_class
+        row.indexator = asset.indexator
+        row.contracted_rate = str(asset.contracted_rate)
+        row.current_price = asset.current_price_cents
+        row.active = asset.active
+        self.session.flush()
+        return self._to_investment_asset(row)
+
+    def delete_investment_asset(self, asset_id: int) -> None:
+        row = self.session.get(InvestmentAssetRow, asset_id)
+        if row is None:
+            raise LookupError(f"ativo {asset_id} não encontrado")
+        used = self.session.scalar(
+            select(func.count()).select_from(InvestmentEventRow).where(
+                InvestmentEventRow.asset_id == asset_id
+            )
+        )
+        if used:
+            raise ValueError("ativo possui eventos; desative em vez de excluir")
+        self.session.delete(row)
+
+    def _to_investment_asset(self, row: InvestmentAssetRow) -> InvestmentAsset:
+        return InvestmentAsset(
+            id=row.id,
+            ticker=row.ticker or "",
+            asset_class=row.asset_class or "stock",
+            name=row.name or "",
+            indexator=row.indexator or "prefixado",
+            contracted_rate=row.contracted_rate or "0",
+            current_price_cents=row.current_price,
+            active=bool(row.active),
+        )
+
+    def list_investment_events(self, asset_id: int) -> list[InvestmentEvent]:
+        stmt = (
+            select(InvestmentEventRow)
+            .where(InvestmentEventRow.asset_id == asset_id)
+            .order_by(InvestmentEventRow.date, InvestmentEventRow.id)
+        )
+        stmt = self._scope(stmt, InvestmentEventRow)
+        return [self._to_investment_event(row) for row in self.session.scalars(stmt)]
+
+    def get_event_by_external_id(self, external_id: str) -> InvestmentEvent | None:
+        if not external_id:
+            return None
+        stmt = select(InvestmentEventRow).where(
+            InvestmentEventRow.external_id == external_id
+        )
+        stmt = self._scope(stmt, InvestmentEventRow)
+        row = self.session.scalar(stmt)
+        return self._to_investment_event(row) if row else None
+
+    def add_investment_event(self, event: InvestmentEvent) -> InvestmentEvent:
+        row = InvestmentEventRow(
+            profile_id=self.profile_id,
+            asset_id=event.asset_id,
+            date=event.date,
+            type=event.type,
+            qty=str(event.qty),
+            unit_price=event.unit_price_cents,
+            amount=event.amount_cents,
+            external_id=event.external_id or "",
+            notes=_norm_text(event.notes),
+        )
+        self.session.add(row)
+        self.session.flush()
+        return self._to_investment_event(row)
+
+    def delete_investment_event(self, event_id: int) -> None:
+        row = self.session.get(InvestmentEventRow, event_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"evento {event_id} não encontrado")
+        self.session.delete(row)
+
+    def _to_investment_event(self, row: InvestmentEventRow) -> InvestmentEvent:
+        return InvestmentEvent(
+            id=row.id,
+            asset_id=row.asset_id,
+            date=row.date or "",
+            type=row.type or "buy",
+            qty=row.qty or "0",
+            unit_price_cents=row.unit_price or 0,
+            amount_cents=row.amount or 0,
+            external_id=row.external_id or "",
+            notes=row.notes or "",
         )
 
     # --- centros de custo ---

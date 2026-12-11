@@ -333,6 +333,22 @@ duplicado. Impressão (HTML p/ PDF): `GET /reports/invoice?id=` (detalhes,
 totais e Pix copia-e-cola BR Code quando há `pix_key`) e
 `GET /reports/customer-statement?favorecido_id=` (demonstrativo).
 
+## Investimentos (B3) — `/api/investments`
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET/POST | `/api/investments/assets[?active_only]` | Lista/cria ativo (`ticker`, `asset_class`, `indexator`, `contracted_rate`, `current_price_cents`). |
+| PUT/DELETE | `/api/investments/assets/<id>` | Atualiza (inclui cotação) / exclui (recusa com eventos). |
+| GET | `/api/investments/assets/<id>/events` | Eventos do ativo em ordem cronológica. |
+| POST | `/api/investments/events` | Lança compra/venda/dividendo/JCP/split; venda maior que a posição é recusada; `external_id` repetido devolve o evento existente (200). |
+| DELETE | `/api/investments/events/<id>` | Exclui evento (ganhos recalculados). |
+| GET | `/api/investments/summary[?as_of]` | Posições (custo médio RV / lotes RF), ganhos realizado/não realizado, renda, alocação por classe e `accrual_unavailable` quando a série BCB não pôde ser obtida. |
+| POST | `/api/investments/import` | `{content, filename}` CSV ou XLSX (1ª planilha): importa eventos idempotente por `external_id` (ou composto determinístico), criando ativos ausentes; linhas inválidas são reportadas sem derrubar a importação. |
+
+Séries BCB-SGS (432 CDI diária, 433 IPCA mensal) são cacheadas em
+`data/bcb_cache/`. Renda fixa: prefixado `(1+taxa)^(dias/365)`, CDI por
+`% do CDI` sobre a taxa diária e IPCA+ acumulando o IPCA mensal + spread.
+
 ## Importação — `/api/import`
 
 | Método | Rota | Descrição |

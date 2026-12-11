@@ -43,6 +43,10 @@ webview_pack.spec                 # build do Money2026.exe
 - `#/cartao` — faturas do cartão de crédito por ciclo (aberta/fechada/paga):
   compras à vista ou parceladas viram parcelas nas faturas futuras, com
   limite comprometido e baixa integral a partir de outra conta.
+- `#/investimentos` — carteira B3: posições com custo médio (RV) ou lotes
+  com accrual por indexador (CDI/IPCA/prefixado via séries BCB em cache),
+  eventos de compra/venda/dividendo/JCP/split, alocação por classe e
+  importação CSV/XLSX idempotente.
 - `#/extrato` — filtro único no topo (conta, busca por descrição com
   autofill das descrições já lançadas — aplica ao filtrar, sem busca
   instantânea ao digitar —, visão Correntes por padrão, com opção Somente

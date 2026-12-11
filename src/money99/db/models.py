@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -228,6 +229,47 @@ class TimeEntryRow(Base):
     hours: Mapped[str] = mapped_column(String(30), default="0")  # Decimal como texto
     hourly_rate: Mapped[int] = mapped_column(Integer, default=0)  # centavos/hora
     invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), nullable=True)
+
+
+class InvestmentAssetRow(Base):
+    __tablename__ = "investment_assets"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "ticker", name="uq_investment_asset_ticker"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    ticker: Mapped[str] = mapped_column(String(24))
+    name: Mapped[str] = mapped_column(String(160), default="")
+    asset_class: Mapped[str] = mapped_column(String(16), default="stock")
+    indexator: Mapped[str] = mapped_column(String(16), default="prefixado")
+    contracted_rate: Mapped[str] = mapped_column(String(30), default="0")  # Decimal texto
+    current_price: Mapped[int | None] = mapped_column(Integer, nullable=True)  # centavos
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class InvestmentEventRow(Base):
+    __tablename__ = "investment_events"
+    __table_args__ = (
+        Index(
+            "uq_investment_events_external_id",
+            "profile_id",
+            "external_id",
+            unique=True,
+            sqlite_where=sa_text("external_id <> ''"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("investment_assets.id"))
+    date: Mapped[str] = mapped_column(String(10), default="")
+    type: Mapped[str] = mapped_column(String(12), default="buy")
+    qty: Mapped[str] = mapped_column(String(30), default="0")  # Decimal texto
+    unit_price: Mapped[int] = mapped_column(Integer, default=0)  # centavos
+    amount: Mapped[int] = mapped_column(Integer, default=0)  # centavos (dividendos/JCP)
+    external_id: Mapped[str] = mapped_column(String(120), default="")
+    notes: Mapped[str] = mapped_column(Text, default="")
 
 
 class CostCenterRow(Base):

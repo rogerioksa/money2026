@@ -3166,6 +3166,248 @@ function renderImportPreview(transactions, accountId, skipped = 0) {
   });
 }
 
+// ---------- vista: investimentos (B3) ----------
+
+const INVESTMENT_CLASS_LABELS = {
+  stock: "Ação", fii: "FII", etf: "ETF", bdr: "BDR",
+  treasury: "Tesouro Direto", cdb: "CDB", lci: "LCI", lca: "LCA",
+};
+const INVESTMENT_EVENT_LABELS = {
+  buy: "Compra", sell: "Venda", dividend: "Dividendo", jcp: "JCP", split: "Desdobramento",
+};
+
+async function viewInvestments() {
+  const [summary, assets] = await Promise.all([
+    api("/api/investments/summary").catch(() => null),
+    api("/api/investments/assets").catch(() => []),
+  ]);
+  const totals = summary?.totals || {};
+  const fmtOrDash = (v) => (v === null || v === undefined ? "—" : fmtMinor(v));
+  const assetRows = (summary?.assets || []).map((a) => `
+    <tr data-asset-id="${a.asset_id}">
+      <td><button class="btn-link" data-action="select-asset">${esc(a.ticker)}</button></td>
+      <td>${esc(INVESTMENT_CLASS_LABELS[a.asset_class] || a.asset_class)}</td>
+      <td class="num">${esc(a.qty)}</td>
+      <td class="num">${esc(a.avg_cost_cents)} (centavos/un.)</td>
+      <td class="num">${fmtOrDash(a.current_price_cents)}</td>
+      <td class="num">${fmtOrDash(a.market_value_cents)}${a.accrual_unavailable ? ' <span class="muted">(sem accrual)</span>' : ""}</td>
+      <td class="num ${(a.unrealized_gain_cents ?? 0) < 0 ? "neg" : "pos"}">${fmtOrDash(a.unrealized_gain_cents)}</td>
+      <td class="num">${fmtMinor(a.realized_gain_cents || 0)}</td>
+      <td class="num">${fmtMinor(a.income_cents || 0)}</td>
+    </tr>`).join("");
+  const allocationRows = Object.entries(summary?.allocation_by_class || {}).map(([klass, b]) => `
+    <tr><td>${esc(INVESTMENT_CLASS_LABELS[klass] || klass)}</td>
+      <td class="num">${fmtMinor(b.market_value_cents)}</td>
+      <td class="num">${String(b.pct).replace(".", ",")}%</td></tr>`).join("");
+
+  app.innerHTML = `
+    <h2>Investimentos</h2>
+    <div class="cards">
+      <div class="card"><span class="card-label">Valor de mercado</span>
+        <span class="card-value">${fmtMinor(totals.market_value_cents || 0)}</span>
+        <span class="card-hint">ativos com cotação/accrual apurado</span></div>
+      <div class="card"><span class="card-label">Custo das posições</span>
+        <span class="card-value">${fmtMinor(totals.cost_basis_cents || 0)}</span></div>
+      <div class="card"><span class="card-label">Ganho não realizado</span>
+        <span class="card-value ${(totals.unrealized_gain_cents || 0) < 0 ? "neg" : "pos"}">${fmtMinor(totals.unrealized_gain_cents || 0)}</span></div>
+      <div class="card"><span class="card-label">Realizado + dividendos/JCP</span>
+        <span class="card-value pos">${fmtMinor((totals.realized_gain_cents || 0) + (totals.income_cents || 0))}</span>
+        <span class="card-hint">realizado ${fmtMinor(totals.realized_gain_cents || 0)} · renda ${fmtMinor(totals.income_cents || 0)}</span></div>
+    </div>
+
+    <h3>Ativos</h3>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Ticker</th><th>Classe</th><th class="num">Qtd.</th>
+          <th class="num">Preço médio</th><th class="num">Cotação</th>
+          <th class="num">Valor de mercado</th><th class="num">Não realizado</th>
+          <th class="num">Realizado</th><th class="num">Renda</th></tr></thead>
+        <tbody>${assetRows || '<tr><td colspan="9" class="placeholder">Nenhum ativo. Cadastre o primeiro abaixo.</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <h3>Alocação por classe</h3>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Classe</th><th class="num">Valor de mercado</th><th class="num">%</th></tr></thead>
+        <tbody>${allocationRows || '<tr><td colspan="3" class="placeholder">Sem valores apurados.</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <h3>Novo ativo</h3>
+    <form id="asset-form" class="form-row form-flex">
+      <label>Ticker <input name="ticker" required maxlength="24"></label>
+      <label>Nome <input name="name" maxlength="160"></label>
+      <label>Classe
+        <select name="asset_class">
+          ${Object.entries(INVESTMENT_CLASS_LABELS).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}
+        </select>
+      </label>
+      <label>Indexador (renda fixa)
+        <select name="indexator">
+          <option value="prefixado">Prefixado (% a.a.)</option>
+          <option value="cdi">CDI (% do CDI)</option>
+          <option value="ipca">IPCA+ (% a.a.)</option>
+        </select>
+      </label>
+      <label>Taxa contratada <input name="contracted_rate" value="0" class="num"></label>
+      <label>Cotação atual <input name="current_price_cents" class="num" placeholder="0,00"></label>
+      <button type="submit">Cadastrar ativo</button>
+    </form>
+
+    <h3>Eventos do ativo <span id="events-asset-label" class="muted"></span></h3>
+    <form id="event-form" class="form-row form-flex">
+      <label>Ativo <select name="asset_id" required>
+        <option value="">— escolher —</option>
+        ${(assets || []).map((a) => `<option value="${a.id}">${esc(a.ticker)}</option>`).join("")}
+      </select></label>
+      <label>Tipo
+        <select name="type">
+          ${Object.entries(INVESTMENT_EVENT_LABELS).map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}
+        </select>
+      </label>
+      <label>Data <input type="date" name="date" value="${todayISO()}" required></label>
+      <label>Quantidade/fator <input name="qty" value="1" class="num"></label>
+      <label>Preço unitário <input name="unit_price" value="0,00" class="num"></label>
+      <label>Valor recebido (dividendo/JCP) <input name="amount" value="0,00" class="num"></label>
+      <label>ID externo <input name="external_id" maxlength="120"></label>
+      <button type="submit">Lançar evento</button>
+    </form>
+    <div id="asset-events"></div>
+
+    <h3>Importar posição/eventos (CSV ou XLSX da B3)</h3>
+    <form id="investment-import-form" class="form-row form-flex">
+      <label>Arquivo <input type="file" name="file" accept=".csv,.xlsx"></label>
+      <button type="submit">Importar (idempotente)</button>
+    </form>
+    <p id="investment-import-result" class="muted"></p>`;
+
+  const eventsBox = document.getElementById("asset-events");
+  const eventsLabel = document.getElementById("events-asset-label");
+  const renderEvents = async (assetId) => {
+    if (!assetId) {
+      if (eventsLabel) eventsLabel.textContent = "";
+      if (eventsBox) eventsBox.innerHTML = '<span class="muted">Selecione um ativo na tabela.</span>';
+      return;
+    }
+    const asset = (assets || []).find((a) => a.id === Number(assetId));
+    if (eventsLabel) eventsLabel.textContent = asset ? `— ${asset.ticker}` : "";
+    const events = await api(`/api/investments/assets/${assetId}/events`).catch(() => []);
+    const rows = (events || []).map((e) => `
+      <tr data-event-id="${e.id}">
+        <td>${fmtDate(e.date)}</td><td>${esc(INVESTMENT_EVENT_LABELS[e.type] || e.type)}</td>
+        <td class="num">${esc(e.qty)}</td><td class="num">${fmtMinor(e.unit_price_cents || 0)}</td>
+        <td class="num">${fmtMinor(e.amount_cents || 0)}</td>
+        <td class="cell-actions"><button class="btn-link danger" data-action="delete-event">Excluir</button></td>
+      </tr>`).join("");
+    eventsBox.innerHTML = rows ? `
+      <div class="table-wrap"><table class="grid">
+        <thead><tr><th>Data</th><th>Tipo</th><th class="num">Qtd.</th><th class="num">Preço</th><th class="num">Valor</th><th></th></tr></thead>
+        <tbody>${rows}</tbody></table></div>` : '<span class="muted">Sem eventos para este ativo.</span>';
+    eventsBox.querySelectorAll("tr[data-event-id]").forEach((tr) => {
+      tr.querySelector('[data-action="delete-event"]').addEventListener("click", async () => {
+        if (!confirmAction("Excluir este evento? Os ganhos serão recalculados.")) return;
+        try {
+          await api(`/api/investments/events/${tr.dataset.eventId}`, { method: "DELETE" });
+          navigate();
+        } catch (err) { toast(err.message, true); }
+      });
+    });
+  };
+  app.querySelectorAll('form select[name="asset_id"]').forEach((sel) => {
+    sel.addEventListener("change", () => renderEvents(sel.value));
+  });
+  app.querySelectorAll("[data-action='select-asset']").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const assetId = btn.closest("tr")?.dataset.assetId;
+      const sel = document.querySelector('#event-form [name="asset_id"]');
+      if (sel) sel.value = assetId;
+      renderEvents(assetId);
+    });
+  });
+  renderEvents(document.querySelector('#event-form [name="asset_id"]')?.value || "");
+
+  document.getElementById("asset-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      await api("/api/investments/assets", {
+        method: "POST",
+        body: JSON.stringify({
+          ticker: f.ticker.value,
+          name: f.name.value,
+          asset_class: f.asset_class.value,
+          indexator: f.indexator.value,
+          contracted_rate: (f.contracted_rate.value || "0").replace(",", "."),
+          current_price_cents: f.current_price_cents.value.trim()
+            ? (parseBRL(f.current_price_cents.value) ?? 0) : null,
+        }),
+      });
+      toast("Ativo cadastrado!");
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById("event-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      const res = await api("/api/investments/events", {
+        method: "POST",
+        body: JSON.stringify({
+          asset_id: Number(f.asset_id.value),
+          date: f.date.value,
+          type: f.type.value,
+          qty: f.qty.value || "0",
+          unit_price_cents: moneyOrZero(f.unit_price.value),
+          amount_cents: moneyOrZero(f.amount.value),
+          external_id: f.external_id.value.trim(),
+        }),
+      });
+      toast(res && res.id ? "Evento lançado!" : "Evento já existia (duplicado ignorado).");
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById("investment-import-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const file = ev.target.file.files[0];
+    const result = document.getElementById("investment-import-result");
+    if (!file) { toast("Escolha um arquivo CSV ou XLSX.", true); return; }
+    try {
+      let content;
+      if (file.name.toLowerCase().endsWith(".xlsx")) {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Falha ao ler o arquivo"));
+          reader.readAsDataURL(file);
+        });
+        content = dataUrl.split(",")[1] || "";
+      } else {
+        content = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Falha ao ler o arquivo"));
+          reader.readAsText(file);
+        });
+      }
+      const res = await api("/api/investments/import", {
+        method: "POST",
+        body: JSON.stringify({ content, filename: file.name }),
+      });
+      if (result) {
+        result.textContent =
+          `Importados: ${res.imported}; duplicados ignorados: ${res.skipped_duplicates}; ` +
+          `inválidos: ${res.skipped_invalid.length}` +
+          (res.created_assets?.length ? `; ativos criados: ${res.created_assets.join(", ")}` : "");
+      }
+      toast("Importação concluída!");
+      setTimeout(() => navigate(), 600);
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
 // ---------- vista: business (hub + contatos/catálogo/faturas) ----------
 
 const BUSINESS_TABS = [
@@ -4540,6 +4782,7 @@ const routes = {
   "#/catalogo": viewCatalog,
   "#/faturas": viewInvoices,
   "#/cartao": viewCardInvoices,
+  "#/investimentos": viewInvestments,
 };
 
 // Conta, Extrato e Importar são etapas dentro do menu Movimentação.

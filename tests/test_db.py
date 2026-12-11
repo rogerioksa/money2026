@@ -542,3 +542,27 @@ def test_migration_adds_card_and_loan_columns(tmp_path):
             "SELECT name FROM sqlite_master WHERE type='table' AND name='card_invoices'"
         )).fetchone()
         assert exists is not None
+
+
+def test_migration_creates_investment_tables(tmp_path):
+    """Banco pré-Fase 4: init_db cria as tabelas de investimentos."""
+    engine = connect(tmp_path / "legacy_invest.sqlite")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE accounts ("
+            "id INTEGER PRIMARY KEY, profile_id INTEGER, name VARCHAR(120),"
+            "type VARCHAR(20), initial_balance INTEGER, active BOOLEAN,"
+            "credit_limit INTEGER)"
+        ))
+        conn.execute(text(
+            "INSERT INTO accounts (profile_id, name, type) VALUES (NULL, 'BANCO', 'bank')"
+        ))
+    init_db(engine)
+    with engine.connect() as conn:
+        for table in ("investment_assets", "investment_events"):
+            exists = conn.execute(text(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=:t"
+            ), {"t": table}).fetchone()
+            assert exists is not None, table
+        row = conn.execute(text("SELECT name FROM accounts")).fetchone()
+        assert row == ("BANCO",)
