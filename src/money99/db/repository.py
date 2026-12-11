@@ -16,6 +16,7 @@ from money99.db.models import (
     AccountRow,
     AnnualBudgetRow,
     BudgetRow,
+    CardInvoiceRow,
     CatalogItemRow,
     CategoryRow,
     CostCenterRow,
@@ -33,6 +34,7 @@ from money99.db.models import (
 )
 from money99.domain.account import Account, AccountType
 from money99.domain.business import (
+    CardInvoice,
     CatalogItem,
     Invoice,
     InvoiceItem,
@@ -59,6 +61,7 @@ _SCOPED_TABLES = (
     CatalogItemRow,
     InvoiceRow,
     TimeEntryRow,
+    CardInvoiceRow,
 )
 
 
@@ -156,7 +159,8 @@ class Repository:
         if self.session.scalar(select(func.count()).select_from(ProfileRow)) <= 1:
             raise ValueError("não é possível excluir o único perfil")
         for model in (AccountRow, TransactionRow, TitleRow, FavorecidoRow,
-                      CostCenterRow, BudgetRow, CategoryRow, AnnualBudgetRow):
+                      CostCenterRow, BudgetRow, CategoryRow, AnnualBudgetRow,
+                      CatalogItemRow, InvoiceRow, TimeEntryRow, CardInvoiceRow):
             used = self.session.scalar(
                 select(func.count()).select_from(model).where(
                     model.profile_id == profile_id
@@ -164,8 +168,17 @@ class Repository:
             ) or 0
             if used and model in (AccountRow, TransactionRow, TitleRow):
                 raise ValueError("perfil possui dados; desative em vez de excluir")
+        self.session.execute(
+            delete(InvoiceItemRow).where(
+                InvoiceItemRow.invoice_id.in_(
+                    select(InvoiceRow.id).where(InvoiceRow.profile_id == profile_id)
+                )
+            )
+        )
         for model in (BudgetRow, CategoryRow, CostCenterRow, FavorecidoRow,
-                      TitleRow, AnnualBudgetRow, TransactionRow, AccountRow):
+                      TitleRow, AnnualBudgetRow, TransactionRow, AccountRow,
+                      InvoiceRow, TimeEntryRow, CatalogItemRow,
+                      CardInvoiceRow):
             self.session.query(model).filter(model.profile_id == profile_id).delete()
         self.session.delete(row)
 
@@ -192,6 +205,10 @@ class Repository:
             initial_balance=account.initial_balance,
             active=account.active,
             credit_limit=account.credit_limit,
+            closing_day=account.closing_day,
+            due_day=account.due_day,
+            loan_rate=str(account.loan_monthly_rate),
+            loan_min_payment=account.loan_min_payment,
         )
         self.session.add(row)
         self.session.flush()
@@ -208,6 +225,10 @@ class Repository:
         row.initial_balance = account.initial_balance
         row.active = account.active
         row.credit_limit = account.credit_limit
+        row.closing_day = account.closing_day
+        row.due_day = account.due_day
+        row.loan_rate = str(account.loan_monthly_rate)
+        row.loan_min_payment = account.loan_min_payment
         return self._to_account(row)
 
     def delete_account(self, account_id: int) -> None:
@@ -221,6 +242,10 @@ class Repository:
                 (TransactionRow.account_id == account_id)
                 | (TransactionRow.transfer_account_id == account_id)
             )
+        ) or self.session.scalar(
+            select(func.count())
+            .select_from(CardInvoiceRow)
+            .where(CardInvoiceRow.account_id == account_id)
         )
         if used:
             raise ValueError("conta possui transações; desative em vez de excluir")
@@ -653,6 +678,7 @@ class Repository:
             installment_no=title.installment_no,
             installment_total=title.installment_total,
             invoice_id=title.invoice_id,
+            card_invoice_id=title.card_invoice_id,
         )
         self.session.add(row)
         self.session.flush()
@@ -683,6 +709,7 @@ class Repository:
         row.installment_no = title.installment_no
         row.installment_total = title.installment_total
         row.invoice_id = title.invoice_id
+        row.card_invoice_id = title.card_invoice_id
         return self._to_title(row)
 
     def delete_title(self, title_id: int) -> None:
@@ -745,6 +772,7 @@ class Repository:
             installment_no=row.installment_no or 1,
             installment_total=row.installment_total or 1,
             invoice_id=row.invoice_id,
+            card_invoice_id=row.card_invoice_id,
         )
 
     # --- favorecidos ---
@@ -1099,6 +1127,54 @@ class Repository:
             invoice_id=row.invoice_id,
         )
 
+    # --- faturas de cartão ---
+
+    def get_or_create_card_invoice(
+        self, account_id: int, period_start: str, period_end: str, due_date: str
+    ) -> CardInvoice:
+        stmt = select(CardInvoiceRow).where(
+            CardInvoiceRow.account_id == account_id,
+            CardInvoiceRow.period_end == period_end,
+        )
+        stmt = self._scope(stmt, CardInvoiceRow)
+        row = self.session.scalar(stmt)
+        if row is None:
+            row = CardInvoiceRow(
+                profile_id=self.profile_id,
+                account_id=account_id,
+                period_start=period_start,
+                period_end=period_end,
+                due_date=due_date,
+            )
+            self.session.add(row)
+            self.session.flush()
+        return self._to_card_invoice(row)
+
+    def get_card_invoice(self, invoice_id: int) -> CardInvoice:
+        row = self.session.get(CardInvoiceRow, invoice_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"fatura de cartão {invoice_id} não encontrada")
+        return self._to_card_invoice(row)
+
+    def list_card_invoices(self, *, account_id: int | None = None) -> list[CardInvoice]:
+        stmt = (
+            select(CardInvoiceRow)
+            .order_by(CardInvoiceRow.period_end.desc(), CardInvoiceRow.id.desc())
+        )
+        stmt = self._scope(stmt, CardInvoiceRow)
+        if account_id is not None:
+            stmt = stmt.where(CardInvoiceRow.account_id == account_id)
+        return [self._to_card_invoice(row) for row in self.session.scalars(stmt)]
+
+    def _to_card_invoice(self, row: CardInvoiceRow) -> CardInvoice:
+        return CardInvoice(
+            id=row.id,
+            account_id=row.account_id,
+            period_start=row.period_start or "",
+            period_end=row.period_end or "",
+            due_date=row.due_date or "",
+        )
+
     # --- centros de custo ---
     def list_cost_centers(self, *, active_only: bool = False) -> list[CostCenter]:
         stmt = select(CostCenterRow).order_by(CostCenterRow.name)
@@ -1297,6 +1373,10 @@ class Repository:
             initial_balance=row.initial_balance,
             active=row.active,
             credit_limit=row.credit_limit or 0,
+            closing_day=row.closing_day,
+            due_day=row.due_day,
+            loan_monthly_rate=row.loan_rate or "0",
+            loan_min_payment=row.loan_min_payment or 0,
         )
 
     @staticmethod

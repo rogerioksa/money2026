@@ -502,3 +502,43 @@ def test_migration_adds_business_columns_and_tables(tmp_path):
                 "SELECT name FROM sqlite_master WHERE type='table' AND name=:t"
             ), {"t": table}).fetchone()
             assert exists is not None, table
+
+
+def test_migration_adds_card_and_loan_columns(tmp_path):
+    """Banco antigo sem campos de cartão/empréstimo nem card_invoices."""
+    engine = connect(tmp_path / "legacy_card.sqlite")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE accounts ("
+            "id INTEGER PRIMARY KEY, profile_id INTEGER, name VARCHAR(120),"
+            "type VARCHAR(20), initial_balance INTEGER, active BOOLEAN,"
+            "credit_limit INTEGER)"
+        ))
+        conn.execute(text(
+            "INSERT INTO accounts (profile_id, name, type, initial_balance)"
+            " VALUES (NULL, 'CARTAO ANTIGO', 'credit', -5000)"
+        ))
+        conn.execute(text(
+            "CREATE TABLE titles ("
+            "id INTEGER PRIMARY KEY, profile_id INTEGER, type VARCHAR(12),"
+            "description VARCHAR(240), amount INTEGER, due_date VARCHAR(10),"
+            "status VARCHAR(12))"
+        ))
+        conn.execute(text(
+            "INSERT INTO titles (profile_id, type, description, amount, due_date, status)"
+            " VALUES (NULL, 'payable', 'PARCELA ANTIGA', 1000, '2026-01-10', 'open')"
+        ))
+    init_db(engine)
+    with engine.connect() as conn:
+        cols = {r[1] for r in conn.execute(text("PRAGMA table_info(accounts)"))}
+        assert {"closing_day", "due_day", "loan_rate", "loan_min_payment"} <= cols
+        row = conn.execute(text(
+            "SELECT name, loan_rate, loan_min_payment FROM accounts"
+        )).fetchone()
+        assert row == ("CARTAO ANTIGO", "", 0)
+        title_cols = {r[1] for r in conn.execute(text("PRAGMA table_info(titles)"))}
+        assert "card_invoice_id" in title_cols
+        exists = conn.execute(text(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='card_invoices'"
+        )).fetchone()
+        assert exists is not None

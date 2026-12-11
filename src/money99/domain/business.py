@@ -148,6 +148,17 @@ class Invoice:
 
 
 @dataclass
+class CardInvoice:
+    """Ciclo de fatura de uma conta de cartão (fechamento → vencimento)."""
+
+    account_id: int
+    period_start: str = ""
+    period_end: str = ""
+    due_date: str = ""
+    id: int | None = field(default=None, compare=False)
+
+
+@dataclass
 class TimeEntry:
     description: str  # projeto/serviço executado
     work_date: str

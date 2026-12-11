@@ -223,6 +223,9 @@ const ACCOUNT_TYPE_LABELS = {
   cash: "Dinheiro",
   asset: "Ativo",
   investment: "Investimento",
+  savings: "Poupança",
+  wallet: "Carteira digital",
+  loan: "Empréstimo",
 };
 
 function accountTypeLabel(type) {
@@ -576,6 +579,7 @@ async function viewAccounts() {
             title="Lançamentos futuros">${a.future ? fmtMinor(a.future) : "—"}</td>
         <td class="num">${a.credit_limit > 0 ? fmtMinor(a.credit_limit) : "—"}</td>
         <td class="cell-actions">
+          ${a.type === "credit" ? '<button class="btn-link" data-action="card-invoices">Faturas</button>' : ""}
           <button class="btn-link" data-action="edit">Editar</button>
           <button class="btn-link danger" data-action="delete">Excluir</button>
         </td>
@@ -604,9 +608,16 @@ async function viewAccounts() {
           <option value="cash">Dinheiro</option>
           <option value="asset">Ativo</option>
           <option value="investment">Investimento</option>
+          <option value="savings">Poupança</option>
+          <option value="wallet">Carteira digital</option>
+          <option value="loan">Empréstimo</option>
         </select>
       </label>
       <label>Limite de crédito <input name="credit_limit" value="0,00" class="num"></label>
+      <label>Fechamento (dia) <input name="closing_day" type="number" min="1" max="31" class="num" placeholder="cartão"></label>
+      <label>Vencimento (dia) <input name="due_day" type="number" min="1" max="31" class="num" placeholder="cartão"></label>
+      <label>Taxa do empréstimo (% a.m.) <input name="loan_monthly_rate" value="0" class="num"></label>
+      <label>Parcela mínima <input name="loan_min_payment" value="0,00" class="num"></label>
       <button type="submit">Criar</button>
     </form>`;
 
@@ -624,6 +635,10 @@ async function viewAccounts() {
           name: form.name.value,
           type: form.type.value,
           credit_limit: limit,
+          closing_day: form.closing_day.value ? Number(form.closing_day.value) : null,
+          due_day: form.due_day.value ? Number(form.due_day.value) : null,
+          loan_monthly_rate: (form.loan_monthly_rate.value || "0").replace(",", "."),
+          loan_min_payment: parseBRL(form.loan_min_payment.value) ?? 0,
         }),
       });
       await refreshCache();
@@ -639,11 +654,128 @@ async function viewAccounts() {
 
   app.querySelectorAll("tr[data-id]").forEach((tr) => {
     const id = Number(tr.dataset.id);
+    const cardBtn = tr.querySelector('[data-action="card-invoices"]');
+    if (cardBtn) {
+      cardBtn.addEventListener("click", () => {
+        location.hash = `#/cartao?conta=${id}`;
+      });
+    }
     tr.querySelector('[data-action="edit"]').addEventListener("click", () => {
       startInlineAccountEdit(tr, cache.accounts.find((x) => x.id === id));
     });
     tr.querySelector('[data-action="delete"]').addEventListener("click", () => {
       startInlineAccountDelete(tr, id);
+    });
+  });
+}
+
+async function viewCardInvoices() {
+  const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  const creditAccounts = cache.accounts.filter((a) => a.type === "credit");
+  const accountId = Number(params.get("conta")) || (creditAccounts[0] && creditAccounts[0].id) || 0;
+  const account = creditAccounts.find((a) => a.id === accountId) || null;
+  const invoices = accountId
+    ? await api(`/api/card-invoices?account_id=${accountId}`).catch(() => [])
+    : [];
+  const bankAccounts = cache.accounts.filter((a) => a.id !== accountId);
+  const statusLabels = { open: "Aberta", closed: "Fechada", paid: "Paga" };
+  const rows = (invoices || []).map((inv) => `
+    <tr data-card-invoice-id="${inv.id}">
+      <td>${fmtDate(inv.period_start)} – ${fmtDate(inv.period_end)}</td>
+      <td>${fmtDate(inv.due_date)}${inv.overdue ? ' <span class="badge overdue">vencida</span>' : ""}</td>
+      <td class="num">${fmtMinor(inv.total_amount)}</td>
+      <td class="num">${fmtMinor(inv.paid_amount)}</td>
+      <td class="num">${fmtMinor(inv.remaining_amount)}</td>
+      <td>${statusLabels[inv.status] || esc(inv.status)}</td>
+      <td class="cell-actions">
+        ${inv.remaining_amount > 0 ? '<button class="btn-link" data-action="pay-invoice">Pagar fatura</button>' : ""}
+      </td>
+    </tr>`).join("");
+
+  app.innerHTML = `
+    ${movimentacaoTabs("contas")}
+    <h2>Cartão de crédito</h2>
+    ${creditAccounts.length ? "" : '<p class="placeholder">Nenhum cartão cadastrado — crie a conta do tipo "Cartão de crédito" em Contas e defina fechamento/vencimento.</p>'}
+    ${creditAccounts.length ? `
+    <form id="card-account-form" class="form-row form-flex">
+      <label>Cartão <select name="account_id">
+        ${creditAccounts.map((a) => `<option value="${a.id}" ${a.id === accountId ? "selected" : ""}>${esc(a.name)}</option>`).join("")}
+      </select></label>
+      <button type="submit">Ver faturas</button>
+    </form>
+    <p class="section-caption">Limite comprometido (parcelas em aberto):
+      <b>${fmtMinor(account?.card_committed || 0)}</b>
+      ${account && account.closing_day ? `· fecha dia ${account.closing_day} · vence dia ${account.due_day || "—"}` : "· defina fechamento/vencimento editando a conta"}</p>
+
+    <h3>Nova compra</h3>
+    <form id="card-purchase-form" class="form-row form-flex">
+      <label>Descrição <input name="description" required maxlength="240"></label>
+      <label>Data <input type="date" name="date" value="${todayISO()}" required></label>
+      <label>Valor total <input name="amount" class="num" required></label>
+      <label>Parcelas <input type="number" name="installments" min="1" max="60" value="1" class="num"></label>
+      <label>Categoria <select name="category_id">${categorySelectHtml(null)}</select></label>
+      <button type="submit">Lançar compra</button>
+    </form>
+
+    <label>Pagar faturas com
+      <select id="card-pay-bank">
+        ${bankAccounts.map((a) => `<option value="${a.id}">${esc(a.name)}</option>`).join("")}
+      </select>
+    </label>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Ciclo</th><th>Vencimento</th><th class="num">Total</th>
+          <th class="num">Pago</th><th class="num">Saldo</th><th>Status</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="7" class="placeholder">Sem faturas para este cartão.</td></tr>'}</tbody>
+      </table>
+    </div>` : ""}`;
+
+  if (!creditAccounts.length) return;
+  wireCategorySelect(document.querySelector('#card-purchase-form [name="category_id"]'));
+  document.getElementById("card-account-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    location.hash = `#/cartao?conta=${ev.target.account_id.value}`;
+  });
+  document.getElementById("card-purchase-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const amount = parseBRL(f.amount.value);
+    if (amount === null || amount <= 0) { toast("Valor inválido", true); return; }
+    try {
+      await api("/api/card-invoices/purchases", {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: accountId,
+          date: f.date.value,
+          description: f.description.value,
+          amount_cents: amount,
+          installments: Number(f.installments.value || 1),
+          category_id: f.category_id.value ? Number(f.category_id.value) : null,
+        }),
+      });
+      toast("Compra lançada nas faturas!");
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+  app.querySelectorAll("tr[data-card-invoice-id]").forEach((tr) => {
+    const btn = tr.querySelector('[data-action="pay-invoice"]');
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+      const bankId = document.getElementById("card-pay-bank")?.value;
+      if (!bankId) { toast("Escolha a conta de origem do pagamento.", true); return; }
+      if (!confirmAction("Pagar esta fatura integralmente da conta escolhida?")) return;
+      btn.disabled = true;
+      try {
+        await api(`/api/card-invoices/${tr.dataset.cardInvoiceId}/pay`, {
+          method: "POST",
+          body: JSON.stringify({ bank_account_id: Number(bankId) }),
+        });
+        toast("Fatura paga!");
+        navigate();
+      } catch (err) {
+        toast(err.message, true);
+        btn.disabled = false;
+      }
     });
   });
 }
@@ -2712,6 +2844,30 @@ async function viewReports() {
       </table>
     </div>
 
+    <h3>Simulador de dívidas</h3>
+    <p class="section-caption">Compare SAC × Price para um financiamento e simule a
+      quitação acelerada (avalanche: maior taxa primeiro; bola de neve: menor saldo primeiro).</p>
+    <form id="debt-compare-form" class="form-row form-flex">
+      <label>Principal <input name="principal" class="num" required></label>
+      <label>Taxa (% a.m.) <input name="monthly_rate_pct" value="1,00" class="num" required></label>
+      <label>Meses <input type="number" name="months" min="1" max="600" value="12" class="num"></label>
+      <button type="submit">Comparar SAC × Price</button>
+    </form>
+    <div id="debt-compare-result"></div>
+    <div id="debt-rows"></div>
+    <div class="form-row form-flex">
+      <button type="button" class="btn-link" id="debt-add-row">Adicionar dívida</button>
+      <label>Aporte extra/mês <input id="debt-extra" value="0,00" class="num"></label>
+      <label>Estratégia
+        <select id="debt-strategy">
+          <option value="avalanche">Avalanche (maior taxa)</option>
+          <option value="snowball">Bola de neve (menor saldo)</option>
+        </select>
+      </label>
+      <button type="button" class="btn-link" id="debt-simulate">Simular quitação</button>
+    </div>
+    <div id="debt-payoff-result"></div>
+
     <canvas id="bars" width="800" height="180"></canvas>`;
 
   document.getElementById("rep-nav").addEventListener("submit", (ev) => {
@@ -2722,6 +2878,83 @@ async function viewReports() {
   document.getElementById("rep-pdf").addEventListener("click", () => {
     openReport(`/reports/print?year=${year}`);
   });
+
+  // Simulador de dívidas (SAC/Price + avalanche/bola de neve)
+  const debtRowsBox = document.getElementById("debt-rows");
+  if (debtRowsBox) {
+    const addDebtRow = () => {
+      const row = document.createElement("div");
+      row.className = "form-row form-flex debt-row";
+      row.innerHTML = `
+        <label>Nome <input name="name" maxlength="120"></label>
+        <label>Saldo <input name="balance" class="num"></label>
+        <label>Taxa (% a.m.) <input name="rate" value="1,00" class="num"></label>
+        <label>Parcela mínima <input name="min_payment" class="num"></label>
+        <button type="button" class="btn-link danger" data-remove-debt>Remover</button>`;
+      debtRowsBox.appendChild(row);
+      row.querySelector("[data-remove-debt]").addEventListener("click", () => row.remove());
+    };
+    addDebtRow();
+    addDebtRow();
+    document.getElementById("debt-add-row").addEventListener("click", addDebtRow);
+
+    document.getElementById("debt-compare-form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      const out = document.getElementById("debt-compare-result");
+      try {
+        const res = await api("/api/debt/simulate", {
+          method: "POST",
+          body: JSON.stringify({
+            mode: "compare",
+            principal_cents: parseBRL(f.principal.value) ?? 0,
+            monthly_rate_pct: (f.monthly_rate_pct.value || "0").replace(",", "."),
+            months: Number(f.months.value || 0),
+          }),
+        });
+        const rowHtml = (label, s) => `
+          <tr><td>${label}</td><td class="num">${fmtMinor(s.first_payment)}</td>
+            <td class="num">${fmtMinor(s.last_payment)}</td>
+            <td class="num neg">${fmtMinor(s.total_interest)}</td>
+            <td class="num">${fmtMinor(s.total_paid)}</td></tr>`;
+        out.innerHTML = `
+          <div class="table-wrap"><table class="grid">
+            <thead><tr><th>Sistema</th><th class="num">1ª parcela</th><th class="num">Última</th>
+              <th class="num">Juros totais</th><th class="num">Total pago</th></tr></thead>
+            <tbody>${rowHtml("SAC", res.sac)}${rowHtml("Price", res.price)}</tbody>
+          </table></div>`;
+      } catch (err) { toast(err.message, true); }
+    });
+
+    document.getElementById("debt-simulate").addEventListener("click", async () => {
+      const debts = [...debtRowsBox.querySelectorAll(".debt-row")].map((row) => ({
+        name: row.querySelector('[name="name"]').value.trim(),
+        balance_cents: parseBRL(row.querySelector('[name="balance"]').value) ?? 0,
+        monthly_rate_pct: (row.querySelector('[name="rate"]').value || "0").replace(",", "."),
+        min_payment_cents: parseBRL(row.querySelector('[name="min_payment"]').value) ?? 0,
+      })).filter((d) => d.name && d.balance_cents > 0);
+      const out = document.getElementById("debt-payoff-result");
+      if (!debts.length) { toast("Informe ao menos uma dívida com saldo.", true); return; }
+      try {
+        const res = await api("/api/debt/simulate", {
+          method: "POST",
+          body: JSON.stringify({
+            mode: "payoff",
+            debts,
+            extra_monthly_cents: parseBRL(document.getElementById("debt-extra").value) ?? 0,
+            strategy: document.getElementById("debt-strategy").value,
+          }),
+        });
+        out.innerHTML = `
+          <p><b>${res.months} mês(es)</b> até quitar · juros totais
+            <b>${fmtMinor(res.total_interest)}</b> · economia vs. só o mínimo:
+            <b class="pos">${fmtMinor(res.interest_saved)}</b> e
+            <b>${res.months_saved} mês(es)</b> a menos.</p>
+          <ul>${res.debts.map((d) =>
+            `<li>${esc(d.name)}: quitada no mês ${d.payoff_month || "—"} (juros ${fmtMinor(d.interest)})</li>`).join("")}</ul>`;
+      } catch (err) { toast(err.message, true); }
+    });
+  }
 
   document.getElementById("report-budget-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -3049,7 +3282,19 @@ async function viewBusiness() {
         <thead><tr><th>Item</th><th class="num">Estoque</th><th class="num">Mínimo</th></tr></thead>
         <tbody>${lowRows || '<tr><td colspan="3" class="placeholder">Nenhum item abaixo do mínimo.</td></tr>'}</tbody>
       </table>
-    </div>`;
+    </div>
+
+    <h3>Capturar boleto (linha digitável)</h3>
+    <form id="boleto-form" class="form-row form-flex">
+      <label>Linha digitável <input name="line" required maxlength="60" size="47"></label>
+      <label>Descrição <input name="description" maxlength="240" placeholder="(do boleto)"></label>
+      <label>Conta <select name="account_id">
+        <option value="">— sem conta —</option>
+        ${selectOptions(cache.accounts)}
+      </select></label>
+      <button type="submit">Capturar boleto</button>
+    </form>
+    <p id="boleto-result" class="muted"></p>`;
 
   document.getElementById("time-entry-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -3069,6 +3314,27 @@ async function viewBusiness() {
       navigate();
     } catch (err) { toast(err.message, true); }
   });
+  document.getElementById("boleto-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      const res = await api("/api/titles/boleto", {
+        method: "POST",
+        body: JSON.stringify({
+          line: f.line.value,
+          description: f.description.value,
+          account_id: f.account_id.value ? Number(f.account_id.value) : null,
+        }),
+      });
+      const result = document.getElementById("boleto-result");
+      if (result) {
+        result.textContent =
+          `Boleto capturado: ${fmtMinor(res.amount)} com vencimento em ${fmtDate(res.due_date)} — título criado no Extrato.`;
+      }
+      toast("Boleto capturado como título a pagar!");
+    } catch (err) { toast(err.message, true); }
+  });
+
   app.querySelectorAll("tr[data-entry-id]").forEach((tr) => {
     tr.querySelector('[data-action="delete-entry"]').addEventListener("click", async () => {
       if (!confirmAction("Excluir este apontamento de horas?")) return;
@@ -4273,6 +4539,7 @@ const routes = {
   "#/contatos": viewContacts,
   "#/catalogo": viewCatalog,
   "#/faturas": viewInvoices,
+  "#/cartao": viewCardInvoices,
 };
 
 // Conta, Extrato e Importar são etapas dentro do menu Movimentação.
@@ -4283,6 +4550,7 @@ const NAV_ALIASES = {
   "#/contatos": "#/business",
   "#/catalogo": "#/business",
   "#/faturas": "#/business",
+  "#/cartao": "#/movimentacao",
 };
 
 function updateNavActive(base) {

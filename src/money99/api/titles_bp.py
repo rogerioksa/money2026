@@ -29,6 +29,7 @@ def _serialize(title):
         "favorecido": title.favorecido,
         "favorecido_id": title.favorecido_id,
         "invoice_id": title.invoice_id,
+        "card_invoice_id": title.card_invoice_id,
         "notes": title.notes,
         "paid_date": title.paid_date,
         "paid_amount": title.paid_amount,
@@ -76,6 +77,7 @@ def _title_from_payload(payload: dict, repo, existing: Title | None = None) -> T
         installment_no=base.installment_no if base else 1,
         installment_total=base.installment_total if base else 1,
         invoice_id=base.invoice_id if base else None,
+        card_invoice_id=base.card_invoice_id if base else None,
     )
 
     if title.account_id is not None:
@@ -126,6 +128,40 @@ def create_title():
         return error(str(exc))
     created = repo.add_title(title)
     return jsonify(_serialize(created)), 201
+
+
+@bp.post("/boleto")
+def create_from_boleto():
+    """Captura um boleto pela linha digitável e cria o título a pagar."""
+    from money99.domain.boleto import parse_boleto_line
+
+    payload = request.get_json(silent=True) or {}
+    repo = get_repo()
+    try:
+        parsed = parse_boleto_line(str(payload.get("line") or ""))
+        account_id = _clean_int(payload.get("account_id"))
+        if account_id is not None:
+            repo.get_account(account_id)
+        category_id = _clean_int(payload.get("category_id"))
+        if category_id is not None:
+            repo.get_category(category_id)
+        description = str(payload.get("description") or "").strip() or (
+            f"Boleto {parsed['bank_code']} …{parsed['barcode'][-4:]}"
+        )
+        created = repo.add_title(Title(
+            type="payable",
+            description=description,
+            amount=parsed["amount_cents"],
+            due_date=parsed["due_date"],
+            account_id=account_id,
+            category_id=category_id,
+            notes=f"Linha digitável: {parsed['linha_digitavel']}",
+        ))
+    except LookupError as exc:
+        return error(str(exc), 404)
+    except (TypeError, ValueError) as exc:
+        return error(str(exc))
+    return jsonify({**_serialize(created), "boleto": parsed}), 201
 
 
 @bp.post("/series")

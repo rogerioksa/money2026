@@ -11,10 +11,13 @@ do schema em `PRAGMA user_version`.
   trade_name, opened_on, annual_limit, activity, active`. Separa os dados por
   perfil; `activity` (comercio/industria/servicos) escolhe a seção do Caderno do
   MEI.
-- **accounts** — `id, profile_id, name, type, active, credit_limit` e campos
+- **accounts** — `id, profile_id, name, type, active, credit_limit, closing_day,
+  due_day, loan_rate (% a.m. em texto), loan_min_payment` e campos
   internos para composição do saldo base.
   `credit_limit` (centavos) é o limite de crédito/cheque especial; o painel mostra
-  `available = saldo + limite` em todas as contas.
+  `available = saldo + limite` em todas as contas. `closing_day`/`due_day`
+  definem o ciclo de fatura do cartão; `loan_*` guarda taxa e parcela mínima
+  do empréstimo.
 - **categories** — `id, profile_id, name, kind (income|expense), parent_id`.
 - **transactions** — `id, profile_id, date (ISO), description, account_id, amount
   (centavos), category_id, transfer_account_id, notes, reconciled, doc_issued,
@@ -34,7 +37,11 @@ do schema em `PRAGMA user_version`.
   annual), `installment_no` e `installment_total`. Títulos avulsos usam
   `recurrence_id = ""`, `installment_no = 1` e `installment_total = 1`; índice
   `ix_titles_recurrence_id` apoia a listagem/exclusão da série.
-  `invoice_id` aponta para a fatura (Business) que originou o título.
+  `invoice_id` aponta para a fatura (Business) que originou o título;
+  `card_invoice_id`, para a fatura de cartão que contém a parcela.
+- **card_invoices** — `id, profile_id, account_id, period_start, period_end,
+  due_date`, unique por `(account_id, period_end)`. Status e totais são
+  derivados dos títulos vinculados (sem coluna de status).
 - **favorecidos** — `id, profile_id, name, kind (customer|supplier|both),
   document, phone, email, notes, active, payment_terms_days, credit_limit`
   (centavos). Clientes/fornecedores do perfil; exclusão é recusada quando há

@@ -35,6 +35,10 @@ class AccountRow(Base):
     initial_balance: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     credit_limit: Mapped[int] = mapped_column(Integer, default=0)
+    closing_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    due_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    loan_rate: Mapped[str] = mapped_column(String(20), default="")  # % a.m. (Decimal texto)
+    loan_min_payment: Mapped[int] = mapped_column(Integer, default=0)  # centavos
 
 
 class CategoryRow(Base):
@@ -130,6 +134,25 @@ class TitleRow(Base):
     installment_no: Mapped[int] = mapped_column(Integer, default=1)
     installment_total: Mapped[int] = mapped_column(Integer, default=1)
     invoice_id: Mapped[int | None] = mapped_column(ForeignKey("invoices.id"), nullable=True)
+    card_invoice_id: Mapped[int | None] = mapped_column(
+        ForeignKey("card_invoices.id"), nullable=True
+    )
+
+
+class CardInvoiceRow(Base):
+    """Fatura de cartão: um ciclo (fechamento→vencimento) de uma conta credit."""
+
+    __tablename__ = "card_invoices"
+    __table_args__ = (
+        UniqueConstraint("account_id", "period_end", name="uq_card_invoice_account_period"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    period_start: Mapped[str] = mapped_column(String(10), default="")
+    period_end: Mapped[str] = mapped_column(String(10), default="")
+    due_date: Mapped[str] = mapped_column(String(10), default="")
 
 
 class CatalogItemRow(Base):

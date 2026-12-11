@@ -12,6 +12,11 @@ bp = Blueprint("accounts", __name__, url_prefix="/api/accounts")
 
 def _serialize(repo, account: Account) -> dict:
     balances = repo.account_balances(account.id)
+    committed = 0
+    if account.type == AccountType.CREDIT:
+        from money99.services.cards import committed_for_account
+
+        committed = committed_for_account(repo, account.id)
     return {
         "id": account.id,
         "name": account.name,
@@ -19,9 +24,43 @@ def _serialize(repo, account: Account) -> dict:
         "initial_balance": account.initial_balance,
         "active": account.active,
         "credit_limit": account.credit_limit,
+        "closing_day": account.closing_day,
+        "due_day": account.due_day,
+        "loan_monthly_rate": str(account.loan_monthly_rate),
+        "loan_min_payment": account.loan_min_payment,
+        "card_committed": committed,
         "balance": balances["balance"],
         "future": balances["future"],
     }
+
+
+def _clean_day(payload: dict, key: str, default=None):
+    value = payload.get(key, default)
+    if value is None or value == "":
+        return None
+    return int(value)
+
+
+def _account_from_payload(payload: dict, current: Account | None = None) -> Account:
+    def pick(key, default):
+        return payload[key] if key in payload else default
+
+    return Account(
+        id=current.id if current else None,
+        name=str(pick("name", current.name if current else "")),
+        type=payload.get("type", current.type.value if current else "bank"),
+        initial_balance=int(
+            pick("initial_balance", current.initial_balance if current else 0) or 0
+        ),
+        active=bool(pick("active", current.active if current else True)),
+        credit_limit=int(pick("credit_limit", current.credit_limit if current else 0) or 0),
+        closing_day=_clean_day(payload, "closing_day", current.closing_day if current else None),
+        due_day=_clean_day(payload, "due_day", current.due_day if current else None),
+        loan_monthly_rate=pick("loan_monthly_rate", current.loan_monthly_rate if current else "0"),
+        loan_min_payment=int(
+            pick("loan_min_payment", current.loan_min_payment if current else 0) or 0
+        ),
+    )
 
 
 @bp.get("")
@@ -36,14 +75,7 @@ def create_account():
     payload = request.get_json(silent=True) or {}
     repo = get_repo()
     try:
-        account = Account(
-            name=payload.get("name", ""),
-            type=payload.get("type", "bank"),
-            initial_balance=int(payload.get("initial_balance", 0)),
-            active=bool(payload.get("active", True)),
-            credit_limit=int(payload.get("credit_limit", 0)),
-        )
-        created = repo.add_account(account)
+        created = repo.add_account(_account_from_payload(payload))
     except (ValueError, TypeError) as exc:
         return error(str(exc))
     return jsonify(_serialize(repo, created)), 201
@@ -65,15 +97,7 @@ def update_account(account_id: int):
     repo = get_repo()
     try:
         current = repo.get_account(account_id)
-        account = Account(
-            id=account_id,
-            name=payload.get("name", ""),
-            type=payload.get("type", "bank"),
-            initial_balance=int(payload.get("initial_balance", current.initial_balance)),
-            active=bool(payload.get("active", True)),
-            credit_limit=int(payload.get("credit_limit", 0)),
-        )
-        updated = repo.update_account(account)
+        updated = repo.update_account(_account_from_payload(payload, current))
     except LookupError as exc:
         return error(str(exc), 404)
     except (ValueError, TypeError) as exc:

@@ -106,10 +106,14 @@ A tela do MEI oferece **Gerar PDF do mês** e **Gerar PDF do ano**.
 No fluxo atual da aplicação, o saldo de abertura deve ser lançado manualmente no
 Extrato como transação.
 
-`type`: `bank|credit|cash|asset|investment`. `credit_limit` (centavos) é o
-limite de crédito/cheque especial; no painel, `available = balance + credit_limit`
-para toda conta com limite. Cartões entram como passivo; contas bancárias com
-limite continuam compondo o saldo em contas.
+`type`: `bank|credit|cash|asset|investment|savings|wallet|loan`. `credit_limit`
+(centavos) é o limite de crédito/cheque especial; no painel,
+`available = balance + credit_limit` para toda conta com limite. Cartões entram
+como passivo; contas bancárias com limite continuam compondo o saldo em contas.
+Campos opcionais: `closing_day`/`due_day` (cartão, 1–31), `loan_monthly_rate`
+(% a.m. como texto decimal exato) e `loan_min_payment` (centavos) para
+empréstimo; contas `credit` expõem `card_committed` (parcelas em aberto das
+faturas de cartão).
 
 `balance` considera somente transações até a data atual; `future` é o efeito
 líquido das transações com data posterior (transferências entram com sinal
@@ -174,6 +178,29 @@ valor ao título. Editar uma transação vinculada mantém o título coerente.
 
 `/api/reports/forecast` soma às transações futuras o saldo em aberto dos
 títulos com vencimento em cada mês (`titles_inflow`/`titles_outflow`).
+
+## Cartão de crédito — `/api/card-invoices` e dívidas — `/api/debt`
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/card-invoices[?account_id]` | Faturas (ciclos) com status derivado (`open`/`closed`/`paid`), `overdue`, totais e parcelas. |
+| POST | `/api/card-invoices/purchases` | Lança compra no cartão: 1x ou parcelada (1–60) virando títulos `payable` amarrados à fatura de cada parcela. |
+| POST | `/api/card-invoices/<id>/pay` | Baixa integral da fatura a partir de uma conta de origem (um débito por parcela, via `settle`). |
+| POST | `/api/debt/simulate` | Modo `compare`: SAC × Price (`principal_cents`, `monthly_rate_pct`, `months`). Modo `payoff`: avalanche/bola de neve com `debts[]` + `extra_monthly_cents` (sem persistência). |
+
+O ciclo usa `closing_day` da conta; o vencimento usa `due_day` ajustado ao
+próximo dia útil bancário nacional (`domain/calendar.py`). Compras exigem
+conta `credit` com dia de fechamento definido. O valor é dividido em
+parcelas inteiras (resto nas primeiras), com soma exata do total.
+
+## Boleto — captura pela linha digitável
+
+| Método | Rota | Descrição |
+|---|---|---|
+| POST | `/api/titles/boleto` | `{line, description?, account_id?, category_id?}` valida DVs (módulo 10/11), fator de vencimento e valor, e cria o título a pagar. |
+
+O CNPJ do beneficiário não consta da linha digitável padrão e não é inferido;
+a linha completa fica em `notes` do título para conferência.
 
 `dashboard` retorna `accounts` (cada uma com `balance` até hoje, `future`,
 `credit_limit` e `available`), `assets_total`, `net_worth` e `credit`

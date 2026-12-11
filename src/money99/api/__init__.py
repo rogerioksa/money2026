@@ -10,10 +10,12 @@ def register_blueprints(app: Flask) -> None:
         accounts_bp,
         auth_bp,
         budgets_bp,
+        card_bp,
         catalog_bp,
         categories_bp,
         cnpj_bp,
         cost_centers_bp,
+        debt_bp,
         favorecidos_bp,
         import_bp,
         invoices_bp,
@@ -47,3 +49,5 @@ def register_blueprints(app: Flask) -> None:
     app.register_blueprint(catalog_bp.bp)
     app.register_blueprint(invoices_bp.bp)
     app.register_blueprint(time_entries_bp.bp)
+    app.register_blueprint(card_bp.bp)
+    app.register_blueprint(debt_bp.bp)

@@ -158,6 +158,7 @@ class Title:
     installment_no: int = 1
     installment_total: int = 1
     invoice_id: int | None = None  # fatura (Business) que originou este título
+    card_invoice_id: int | None = None  # fatura de cartão que contém a parcela
     id: int | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:

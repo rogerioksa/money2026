@@ -40,6 +40,9 @@ webview_pack.spec                 # build do Money2026.exe
   topo da tela: **1 Conta → 2 Extrato → 3 Importar**. A rota abre o Extrato;
   as etapas mantêm as rotas `#/contas`, `#/extrato?conta=…` e `#/importar`.
 - `#/contas` — CRUD de contas com saldo (etapa 1 de Movimentação).
+- `#/cartao` — faturas do cartão de crédito por ciclo (aberta/fechada/paga):
+  compras à vista ou parceladas viram parcelas nas faturas futuras, com
+  limite comprometido e baixa integral a partir de outra conta.
 - `#/extrato` — filtro único no topo (conta, busca por descrição com
   autofill das descrições já lançadas — aplica ao filtrar, sem busca
   instantânea ao digitar —, visão Correntes por padrão, com opção Somente
@@ -61,8 +64,9 @@ webview_pack.spec                 # build do Money2026.exe
   Centros de custo são uma dimensão independente da categoria e podem ser
   criados inline no formulário.
 - `#/relatorios` — gastos por categoria, patrimônio líquido, fluxo de caixa
-  (canvas), projeção, DRE e orçamento anual (planejado × realizado, com
-  definição do valor anual por categoria).
+  (canvas), projeção (com títulos agendados), DRE, orçamento anual
+  (planejado × realizado), aging de recebíveis/pagáveis e simulador de
+  dívidas (SAC × Price; avalanche/bola de neve).
 - `#/importar` — preview e importação de extrato QIF/OFX/CSV/texto
   (etapa 3 de Movimentação).
 - `#/mei` — relatórios do MEI: Caderno mensal, faturamento, despesas, lucro,

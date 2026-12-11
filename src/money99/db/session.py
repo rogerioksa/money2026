@@ -28,7 +28,7 @@ DEFAULT_CATEGORIES = [
 
 # Versão lógica do schema. Incrementar quando houver migração que exija backup
 # mesmo sem colunas novas (ex.: backfill de dados).
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 BACKUP_PREFIX = "money99-"
 
 _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
@@ -50,6 +50,10 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("initial_balance", "INTEGER"),
         ("active", "BOOLEAN"),
         ("credit_limit", "INTEGER"),
+        ("closing_day", "INTEGER"),
+        ("due_day", "INTEGER"),
+        ("loan_rate", "VARCHAR(20)"),
+        ("loan_min_payment", "INTEGER"),
     ],
     "categories": [
         ("profile_id", "INTEGER"),
@@ -105,6 +109,7 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("installment_no", "INTEGER"),
         ("installment_total", "INTEGER"),
         ("invoice_id", "INTEGER"),
+        ("card_invoice_id", "INTEGER"),
     ],
     "favorecidos": [
         ("profile_id", "INTEGER"),
@@ -280,6 +285,7 @@ def _seed_profiles(engine: Engine) -> None:
             "accounts", "categories", "transactions", "budgets",
             "titles", "favorecidos", "cost_centers", "annual_budgets",
             "purpose_cycles", "catalog_items", "invoices", "time_entries",
+            "card_invoices",
         )
         for table in tables:
             conn.execute(
@@ -383,6 +389,12 @@ def _migrate(engine: Engine) -> None:
             ))
             conn.execute(text(
                 "UPDATE accounts SET initial_balance = 0 WHERE initial_balance IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE accounts SET loan_rate = '' WHERE loan_rate IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE accounts SET loan_min_payment = 0 WHERE loan_min_payment IS NULL"
             ))
         if inspector.has_table("profiles"):
             conn.execute(text(

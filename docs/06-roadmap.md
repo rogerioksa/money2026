@@ -59,7 +59,7 @@ Critério de aceite: fatura→título→baixa sem duplicar lançamento (reusa
 | 2.3 | **Subcategorias e orçamento mensal real** | `parent_id` na UI (select de pai, indentação), validação (pai existe, mesmo perfil/`kind`, sem ciclo), roll-up pai nos relatórios; orçamento mensal independente usando `BudgetRow.planned` (hoje o mensal é anual/12) e teto também para receita |
 | 2.4 | **Advisor configurável** | Tabela `alert_rules` (escopo categoria/conta, tipo: % do orçamento, saldo mínimo, vencimento, duplicidade provável; limiar %) avaliada pelo motor de insights; substitui gradualmente as constantes fixas |
 
-## Fase 3 — Cartão BR, dívidas e boletos
+## Fase 3 — Cartão BR, dívidas e boletos (concluída)
 
 | # | Entrega | Detalhes |
 |---|---|---|
