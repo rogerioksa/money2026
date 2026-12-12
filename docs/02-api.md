@@ -371,6 +371,17 @@ desconciliada (400). `GET /api/budgets` aceita `kind=income|expense`;
 `parent_id` (pai precisa existir, ser do mesmo perfil e do mesmo `kind`);
 o gasto de subcategoria soma no total do pai no orçamento.
 
+## Lifetime, impostos e exportações — `/api/lifetime`, `/api/tax`, `/api/reports/export.*`
+
+| Método | Rota | Descrição |
+|---|---|---|
+| POST | `/api/lifetime/projection` | Projeção Lifetime/FIRE pura (sem persistir): idades, renda/gasto mensal, patrimônio (ou o líquido atual), inflação/retorno real/crescimento em % e metas; devolve linhas anuais reais/nominais, cobertura da aposentadoria e viabilidade por meta. |
+| GET | `/api/tax/das-mei?year[&activities]` | DAS-MEI mensal estimado parametrizável (INSS 5% do SM + ICMS/ISS por atividade), com `estimated` quando o ano usa a última tabela conhecida. |
+| POST | `/api/tax/carna-leao/simulate` | `{year, monthly_income_cents, deductions_cents}` → imposto mensal estimado pela tabela progressiva do ano. |
+| GET | `/api/tax/tables` | Tabelas vigentes utilizadas (SM por ano, componentes do DAS, anos do Carnê-Leão). |
+| GET | `/api/reports/export-irpf.csv?year` | CSV anual de apoio à DIRPF: rendimentos/despesas por categoria e saldos em 31/12. |
+| GET | `/api/reports/export.txf?year` | TXF (subconjunto GnuCash/TurboTax): contas-categoria (`Inc`/`Exp`, hierarquia com `:`) e transações do ano com splits. |
+
 ## Importação — `/api/import`
 
 | Método | Rota | Descrição |

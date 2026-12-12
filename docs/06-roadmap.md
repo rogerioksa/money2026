@@ -76,7 +76,7 @@ Critério de aceite: fatura→título→baixa sem duplicar lançamento (reusa
 | 4.2 | **Renda fixa indexada** | Tesouro/CDB/LCI/LCA com taxa contratada (prefixado, % do CDI, IPCA+) e séries de índices via API pública do BCB (SGS), cache local mensal |
 | 4.3 | **Importação B3** | CSV/XLSX da Área do Investidor com idempotência por `external_id` (mesmo padrão do importador de extratos) |
 
-## Fase 5 — Longo prazo e fiscal completo
+## Fase 5 — Longo prazo e fiscal completo (concluída)
 
 | # | Entrega | Detalhes |
 |---|---|---|

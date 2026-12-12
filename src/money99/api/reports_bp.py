@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 
 from money99.api._common import error, get_repo
 from money99.services.insights import dashboard_insights
@@ -117,3 +117,39 @@ def aging_report():
         return jsonify(titles_aging(repo, request.args.get("as_of") or None))
     except ValueError as exc:
         return error(str(exc))
+
+
+@bp.get("/export-irpf.csv")
+def export_irpf_csv():
+    from money99.services.exports import export_irpf_csv as build_irpf_csv
+
+    repo = get_repo()
+    year = request.args.get("year")
+    if not year or not str(year).isdigit():
+        return error("year é obrigatório")
+    content = build_irpf_csv(repo, int(year))
+    return Response(
+        content.encode("utf-8-sig"),
+        mimetype="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="irpf-{year}.csv"',
+        },
+    )
+
+
+@bp.get("/export.txf")
+def export_txf():
+    from money99.services.exports import export_txf as build_txf
+
+    repo = get_repo()
+    year = request.args.get("year")
+    if not year or not str(year).isdigit():
+        return error("year é obrigatório")
+    content = build_txf(repo, int(year))
+    return Response(
+        content.encode("utf-8"),
+        mimetype="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="money2026-{year}.txf"',
+        },
+    )

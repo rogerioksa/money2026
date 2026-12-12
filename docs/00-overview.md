@@ -68,9 +68,11 @@ webview_pack.spec                 # build do Money2026.exe
   Centros de custo são uma dimensão independente da categoria e podem ser
   criados inline no formulário.
 - `#/relatorios` — gastos por categoria, patrimônio líquido, fluxo de caixa
-  (canvas), projeção (com títulos agendados), DRE, orçamento anual
-  (planejado × realizado), aging de recebíveis/pagáveis e simulador de
-  dívidas (SAC × Price; avalanche/bola de neve).
+  (canvas), projeção (com títulos agendados), DRE, orçamento mensal/anual
+  (despesas e receitas, com roll-up de subcategorias), aging de
+  recebíveis/pagáveis, simulador de dívidas (SAC × Price;
+  avalanche/bola de neve), planejador de longo prazo (Lifetime/FIRE),
+  simulação de Carnê-Leão e exportações CSV (IRPF) e TXF do ano.
 - `#/importar` — preview e importação de extrato QIF/OFX/CSV/texto
   (etapa 3 de Movimentação).
 - `#/mei` — relatórios do MEI: Caderno mensal, faturamento, despesas, lucro,

@@ -2980,6 +2980,8 @@ async function viewReports() {
       <label>Ano <input type="number" name="year" value="${year}" min="2000" max="2200"></label>
       <button type="submit">Ver</button>
       <button type="button" id="rep-pdf">Gerar PDF</button>
+      <a class="btn-link" href="/api/reports/export-irpf.csv?year=${year}" download>Exportar IRPF (CSV)</a>
+      <a class="btn-link" href="/api/reports/export.txf?year=${year}" download>Exportar TXF</a>
     </form>
 
     <div class="report-grid">
@@ -3150,6 +3152,33 @@ async function viewReports() {
       </table>
     </div>
 
+    <h3>Planejador de longo prazo (Lifetime/FIRE)</h3>
+    <p class="section-caption">Projeta seu patrimônio em valores de hoje cruzando idade,
+      renda, inflação (IPCA), retorno real esperado e metas. Simulação — não altera lançamentos.</p>
+    <form id="lifetime-form" class="form-row form-flex">
+      <label>Idade atual <input name="current_age" type="number" min="1" max="110" value="35" class="num" required></label>
+      <label>Aposentadoria aos <input name="retirement_age" type="number" min="1" max="110" value="65" class="num" required></label>
+      <label>Renda mensal <input name="monthly_income" class="num" required></label>
+      <label>Gasto mensal <input name="monthly_expense" class="num" required></label>
+      <label>Patrimônio atual <input name="current_wealth" class="num" placeholder="(usar patrimônio líquido)"></label>
+      <label>Inflação (% a.a.) <input name="inflation_pct" value="4,5" class="num"></label>
+      <label>Retorno real (% a.a.) <input name="real_return_pct" value="6" class="num"></label>
+      <label>Cresc. real da renda (% a.a.) <input name="income_growth_pct" value="0" class="num"></label>
+      <button type="submit">Projetar</button>
+    </form>
+    <div id="lifetime-goals"></div>
+    <button type="button" class="btn-link" id="lifetime-add-goal">Adicionar meta</button>
+    <div id="lifetime-result"></div>
+
+    <h3>Carnê-Leão mensal (estimativa IRPF)</h3>
+    <form id="carna-form" class="form-row form-flex">
+      <label>Ano <input name="year" type="number" value="${year}" class="num"></label>
+      <label>Renda mensal tributável <input name="income" class="num" required></label>
+      <label>Deduções (previdência etc.) <input name="deductions" value="0,00" class="num"></label>
+      <button type="submit">Simular imposto</button>
+    </form>
+    <div id="carna-result"></div>
+
     <h3>Simulador de dívidas</h3>
     <p class="section-caption">Compare SAC × Price para um financiamento e simule a
       quitação acelerada (avalanche: maior taxa primeiro; bola de neve: menor saldo primeiro).</p>
@@ -3261,6 +3290,91 @@ async function viewReports() {
       } catch (err) { toast(err.message, true); }
     });
   }
+
+  // Planejador de longo prazo (Lifetime/FIRE)
+  const lifetimeGoalsBox = document.getElementById("lifetime-goals");
+  if (lifetimeGoalsBox) {
+    const addGoalRow = () => {
+      const row = document.createElement("div");
+      row.className = "form-row form-flex lifetime-goal-row";
+      row.innerHTML = `
+        <label>Meta <input name="name" maxlength="120" placeholder="Ex.: casa própria"></label>
+        <label>Valor (hoje) <input name="target" class="num"></label>
+        <label>Ano <input name="target_year" type="number" class="num"></label>
+        <button type="button" class="btn-link danger" data-remove-goal>Remover</button>`;
+      lifetimeGoalsBox.appendChild(row);
+      row.querySelector("[data-remove-goal]").addEventListener("click", () => row.remove());
+    };
+    addGoalRow();
+    document.getElementById("lifetime-add-goal")?.addEventListener("click", addGoalRow);
+    document.getElementById("lifetime-form")?.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      const goals = [...lifetimeGoalsBox.querySelectorAll(".lifetime-goal-row")].map((row) => ({
+        name: row.querySelector('[name="name"]').value.trim(),
+        target_cents: parseBRL(row.querySelector('[name="target"]').value) ?? 0,
+        target_year: Number(row.querySelector('[name="target_year"]').value || 0),
+      })).filter((g) => g.name && g.target_cents > 0 && g.target_year > 0);
+      const out = document.getElementById("lifetime-result");
+      try {
+        const res = await api("/api/lifetime/projection", {
+          method: "POST",
+          body: JSON.stringify({
+            current_age: Number(f.current_age.value),
+            retirement_age: Number(f.retirement_age.value),
+            monthly_income_cents: parseBRL(f.monthly_income.value) ?? 0,
+            monthly_expense_cents: parseBRL(f.monthly_expense.value) ?? 0,
+            current_wealth_cents: f.current_wealth.value.trim()
+              ? (parseBRL(f.current_wealth.value) ?? 0) : null,
+            inflation_pct: (f.inflation_pct.value || "0").replace(",", "."),
+            real_return_pct: (f.real_return_pct.value || "0").replace(",", "."),
+            income_growth_pct: (f.income_growth_pct.value || "0").replace(",", "."),
+            goals,
+          }),
+        });
+        const goalLines = (res.goals || []).map((g) =>
+          `<li>${esc(g.name)} (${fmtMinor(g.target_cents)} em ${g.target_year}): ${
+            g.reached ? `<b class="pos">atingível em ${g.year_reached} (aos ${g.age_reached} anos)</b>` : '<b class="neg">não atingível no horizonte</b>'}</li>`).join("");
+        const rows = (res.rows || []).map((r) => `
+          <tr><td>${r.age}</td><td>${r.year}</td>
+            <td class="num">${fmtMinor(r.wealth_real_cents)}</td>
+            <td class="num">${fmtMinor(r.wealth_nominal_cents)}</td>
+            <td class="num ${r.surplus_real_cents < 0 ? "neg" : "pos"}">${fmtMinor(r.surplus_real_cents)}</td></tr>`).join("");
+        out.innerHTML = `
+          <p>Patrimônio real aos ${res.retirement_age} anos:
+            <b>${fmtMinor(res.wealth_at_retirement_real_cents)}</b>
+            ${res.retirement_coverage_years !== null && res.retirement_coverage_years !== undefined
+              ? `· cobre <b>${String(res.retirement_coverage_years).replace(".", ",")} ano(s)</b> de gastos`
+              : ""}</p>
+          ${goalLines ? `<ul>${goalLines}</ul>` : ""}
+          <div class="table-wrap"><table class="grid">
+            <thead><tr><th>Idade</th><th>Ano</th><th class="num">Patrimônio (hoje)</th>
+              <th class="num">Patrimônio (nominal)</th><th class="num">Superávit/ano</th></tr></thead>
+            <tbody>${rows}</tbody></table></div>`;
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+
+  // Carnê-Leão mensal estimado
+  document.getElementById("carna-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = document.getElementById("carna-result");
+    try {
+      const res = await api("/api/tax/carna-leao/simulate", {
+        method: "POST",
+        body: JSON.stringify({
+          year: Number(f.year.value || 0),
+          monthly_income_cents: parseBRL(f.income.value) ?? 0,
+          deductions_cents: parseBRL(f.deductions.value) ?? 0,
+        }),
+      });
+      out.innerHTML = `<p>Imposto estimado: <b>${fmtMinor(res.tax_cents)}</b>
+        (alíquota ${String(res.rate_pct).replace(".", ",")}%${
+          res.estimated ? `, tabela de ${res.table_year} — estimativa para este ano` : ""
+        }).</p>`;
+    } catch (err) { toast(err.message, true); }
+  });
 
   wireCategorySelect(document.querySelector('#report-budget-form [name="category_id"]'));
   document.getElementById("report-budget-form").addEventListener("submit", async (ev) => {
@@ -4362,9 +4476,10 @@ async function viewMei() {
     return;
   }
 
-  const [report, caderno] = await Promise.all([
+  const [report, caderno, das] = await Promise.all([
     api(`/api/mei/report?year=${year}`),
     api(`/api/mei/caderno?year=${year}&month=${month}`),
+    api(`/api/tax/das-mei?year=${year}`).catch(() => null),
   ]);
   const monthNames = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
     "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
@@ -4497,6 +4612,13 @@ async function viewMei() {
         </tbody>
       </table>
     </div>
+
+    ${das ? `<p>DAS-MEI estimado: <b>${fmtMinor(das.monthly_total_cents)}/mês</b>
+      (${fmtMinor(das.annual_estimate_cents)}/ano) — INSS ${fmtMinor(das.components_cents.inss || 0)}
+      ${das.components_cents.icms ? `+ ICMS ${fmtMinor(das.components_cents.icms)}` : ""}
+      ${das.components_cents.iss ? `+ ISS ${fmtMinor(das.components_cents.iss)}` : ""}
+      ${das.estimated ? `· tabela de ${das.table_year} (estimativa para ${year})` : ""}.
+      Valor oficial no PGMEI.</p>` : ""}
 
     <h3>Uso do limite anual do MEI</h3>
     <div class="bar credit-bar">

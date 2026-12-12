@@ -21,6 +21,7 @@ def register_blueprints(app: Flask) -> None:
         import_bp,
         investments_bp,
         invoices_bp,
+        lifetime_bp,
         maintenance_bp,
         mei_bp,
         profiles_bp,
@@ -28,6 +29,7 @@ def register_blueprints(app: Flask) -> None:
         reconcile_bp,
         reports_bp,
         schedules_bp,
+        tax_bp,
         time_entries_bp,
         titles_bp,
         transactions_bp,
@@ -57,3 +59,5 @@ def register_blueprints(app: Flask) -> None:
     app.register_blueprint(investments_bp.bp)
     app.register_blueprint(schedules_bp.bp)
     app.register_blueprint(alerts_bp.bp)
+    app.register_blueprint(lifetime_bp.bp)
+    app.register_blueprint(tax_bp.bp)
