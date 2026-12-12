@@ -84,7 +84,11 @@ webview_pack.spec                 # build do Money2026.exe
 - `#/catalogo` — produtos/serviços (preço, unidade, incidência de imposto,
   estoque e mínimo).
 - `#/faturas` — faturas de cobrança: rascunho com itens de catálogo/avulsos/horas,
-  emissão gera o título a receber (baixa no Extrato), impressão com Pix copia e cola.
+  emissão gera o título a receber (baixa no Extrato), impressão com Pix copia e cola,
+  cobrança Pix com webhook de baixa e emissão de NFS-e (conector configurável).
+- `#/config` — senha, tema, perfis, plataforma/integrações (Open Finance com tokens
+  cifrados e sync idempotente, DDA em lote, exportar/apagar dados do perfil LGPD)
+  e banco de dados (backup/restauração/reset).
 - `#/proposito` — Propósito 90 dias: propósito + porquê, check-ins de leitura
   manhã/noite, sequência, calendário de 90 dias e card no painel.
 

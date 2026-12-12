@@ -19,7 +19,8 @@ para `/login` e todo `/api/*` (fora de `/api/auth`) responde **401**.
 | POST | `/api/auth/change-password` | `{current_password, new_password}`. |
 | PUT | `/api/auth/profile` | `{profile_id}` → troca o perfil ativo. |
 
-Públicas: `/login`, `/static/*`, `/api/auth/*`. Todo o resto exige login.
+Públicas: `/login`, `/static/*`, `/api/auth/*` e `POST /api/platform/pix/webhook`
+(exige assinatura HMAC quando o segredo está configurado). Todo o resto exige login.
 
 ## Perfis — `/api/profiles`
 
@@ -381,6 +382,30 @@ o gasto de subcategoria soma no total do pai no orçamento.
 | GET | `/api/tax/tables` | Tabelas vigentes utilizadas (SM por ano, componentes do DAS, anos do Carnê-Leão). |
 | GET | `/api/reports/export-irpf.csv?year` | CSV anual de apoio à DIRPF: rendimentos/despesas por categoria e saldos em 31/12. |
 | GET | `/api/reports/export.txf?year` | TXF (subconjunto GnuCash/TurboTax): contas-categoria (`Inc`/`Exp`, hierarquia com `:`) e transações do ano com splits. |
+
+## Plataforma — `/api/platform`
+
+Provedores plugáveis por ambiente (padrão `mock` local): Open Finance
+(`MONEY99_OF_PROVIDER=http` + `MONEY99_OF_BASE_URL`), Pix PSP
+(`MONEY99_PIX_PROVIDER=http` + `MONEY99_PIX_PSP_BASE_URL`/`_TOKEN`), NFS-e
+(`MONEY99_NFSE_PROVIDER=http` + `MONEY99_NFSE_BASE_URL`/`_CERT`/`_KEY`).
+Tokens ficam cifrados no cofre (`services/vault.py`, HMAC-SHA256) e nunca
+são serializados.
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/platform/status` | Provedores ativos (nomes) e se o segredo do webhook está configurado. |
+| GET/POST | `/api/platform/open-finance/connections` | Lista/cria conexão (token cifrado no cofre). |
+| POST | `/api/platform/open-finance/connections/<id>/sync` | Importa lançamentos do provedor com deduplicação por `external_id`. |
+| DELETE | `/api/platform/open-finance/connections/<id>` | Revoga a conexão e apaga os tokens. |
+| POST | `/api/platform/invoices/<id>/pix-charge` | Cria cobrança Pix da fatura emitida (restante do título). |
+| POST | `/api/platform/pix/webhook` | Baixa automática via `settle_title`; exige `X-Money-Signature` (HMAC do corpo) quando `MONEY99_PIX_WEBHOOK_SECRET` está definido, senão sessão autenticada. Resolve o perfil pelo `txid`. |
+| POST | `/api/platform/invoices/<id>/nfse` | Emite NFS-e (RPS ABRASF mínimo) pelo conector configurado; idempotente por protocolo. |
+| GET | `/api/platform/invoices/<id>/nfse.xml` | Prévia do XML do RPS para conferência/credenciamento municipal. |
+| POST | `/api/platform/dda/import` | `{lines[], account_id?}` cria títulos `payable` em lote pela linha digitável, com dedup. |
+| GET | `/api/platform/sync/manifest?since=&account_id=` | Manifesto de sync incremental (transações/títulos com `updated_at` posterior; legados sem carimbo entram sempre). |
+| GET | `/api/platform/lgpd/export` | Download JSON com todos os dados do perfil (sem tokens). |
+| POST | `/api/platform/lgpd/delete-profile-data` | `{confirm:"APAGAR"}` apaga os dados do perfil e recria as categorias padrão. |
 
 ## Importação — `/api/import`
 

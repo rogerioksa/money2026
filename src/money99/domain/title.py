@@ -159,6 +159,7 @@ class Title:
     installment_total: int = 1
     invoice_id: int | None = None  # fatura (Business) que originou este título
     card_invoice_id: int | None = None  # fatura de cartão que contém a parcela
+    updated_at: str = ""  # carimbo da última escrita (sync incremental)
     id: int | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:

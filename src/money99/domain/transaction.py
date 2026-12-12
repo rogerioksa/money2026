@@ -35,6 +35,8 @@ class Transaction:
     reconcile_session_id: int | None = None  # sessão formal que a conciliou
     doc_issued: bool = False  # MEI: venda com documento fiscal (PJ)
     title_id: int | None = None  # título (CAR/CAP) baixado por esta transação
+    external_id: str = ""  # id no provedor (Open Finance/importação), p/ idempotência
+    updated_at: str = ""  # carimbo da última escrita (sync incremental)
     id: int | None = field(default=None, compare=False)
 
     def validate(self) -> None:

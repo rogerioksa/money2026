@@ -83,9 +83,13 @@ Critério de aceite: fatura→título→baixa sem duplicar lançamento (reusa
 | 5.1 | **Lifetime/FIRE Planner** | Premissas (idade, renda, inflação IPCA projetada, retorno real esperado) + metas (valor, ano) → projeção anual de patrimônio × metas; serviço puro + telas simples, sem tocar no ledger |
 | 5.2 | **Apuração simplificada BR** | DAS-MEI informativo por anexo/atividade (tabela parametrizada), Carnê-Leão mensal PF (tabela progressiva vigente, parametrizável), exportação IRPF/DASN estruturada (CSV primeiro; arquivo oficial depois, com mapa categoria→ficha) e `.txf` PT_BR como export opcional somente se o requisito voltar |
 
-## Fase 6 — Plataforma (decisão de arquitetura antes de qualquer código)
+## Fase 6 — Plataforma (concluída — camada local; provedores reais por configuração)
 
-Gate obrigatório: escolher hospedagem/sync antes de implementar qualquer item.
+Gate de arquitetura resolvido sem fornecedor único: núcleo local (SQLite) mantido,
+provedores externos **plugáveis por ambiente** (`mock` local para homologação;
+`http` para agregador/PSP/município reais com credenciais do operador) e nenhuma
+dependência nova. Hospedagem em nuvem/mobile segue como decisão de implantação
+sobre a mesma API REST + manifesto de sync incremental (6.3).
 
 | # | Entrega | Observação |
 |---|---|---|

@@ -4278,9 +4278,13 @@ async function viewInvoices() {
       <td>${fmtDate(inv.issue_date)}</td>
       <td>${fmtDate(inv.due_date)}</td>
       <td class="num">${fmtMinor(inv.total_amount)}</td>
-      <td>${INVOICE_STATUS_LABELS[inv.status] || esc(inv.status)}</td>
+      <td>${INVOICE_STATUS_LABELS[inv.status] || esc(inv.status)}
+        ${inv.pix_status ? `<br><span class="muted pix-status">Pix ${esc(inv.pix_status)}</span>` : ""}
+        ${inv.nfse_protocol ? `<br><span class="muted">NFS-e ${esc(inv.nfse_protocol)}</span>` : ""}</td>
       <td class="cell-actions">
         ${inv.status === "draft" ? '<button class="btn-link" data-action="emit">Emitir</button>' : ""}
+        ${(inv.status === "open" || inv.status === "partial") ? '<button class="btn-link" data-action="pix-charge">Cobrar Pix</button>' : ""}
+        ${(inv.status === "open" || inv.status === "partial" || inv.status === "paid") && !inv.nfse_protocol ? '<button class="btn-link" data-action="nfse">NFS-e</button>' : ""}
         <button class="btn-link" data-action="print">Imprimir</button>
         ${(inv.status === "draft" || inv.status === "open") ? '<button class="btn-link danger" data-action="cancel">Cancelar</button>' : ""}
         ${inv.status === "draft" ? '<button class="btn-link danger" data-action="delete">Excluir</button>' : ""}
@@ -4434,6 +4438,27 @@ async function viewInvoices() {
       try {
         await api(`/api/invoices/${id}/emit`, { method: "POST" });
         toast("Fatura emitida — título criado no Extrato!");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+    const pixBtn = tr.querySelector('[data-action="pix-charge"]');
+    if (pixBtn) pixBtn.addEventListener("click", async () => {
+      try {
+        const charge = await api(`/api/platform/invoices/${id}/pix-charge`, { method: "POST" });
+        if (charge.copia_cola) copyText(charge.copia_cola);
+        toast(`Cobrança Pix ${charge.pix_txid} criada — copia e cola copiado!`);
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+    const nfseBtn = tr.querySelector('[data-action="nfse"]');
+    if (nfseBtn) nfseBtn.addEventListener("click", async () => {
+      if (!confirmAction(`Emitir a NFS-e da fatura #${id}?`)) return;
+      try {
+        const result = await api(`/api/platform/invoices/${id}/nfse`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        toast(`NFS-e emitida: ${result.nfse_protocol}`);
         navigate();
       } catch (err) { toast(err.message, true); }
     });
@@ -4678,6 +4703,20 @@ async function viewMei() {
 async function viewSettings() {
   const expenseCats = cache.categories.length;
   const maintenance = await api("/api/maintenance/backups");
+  const platform = await api("/api/platform/status").catch(() => null);
+  const connections = await api("/api/platform/open-finance/connections").catch(() => []);
+  const accountById = new Map((cache.accounts || []).map((a) => [a.id, a]));
+  const connectionRows = (connections || []).map((c) => `
+    <tr data-connection-id="${c.id}">
+      <td>${esc(c.provider)}</td>
+      <td>${esc(c.external_account_id || "—")}</td>
+      <td>${esc(accountById.get(c.account_id)?.name || `#${c.account_id}`)}</td>
+      <td>${c.status === "active" ? '<b class="pos">ativa</b>' : esc(c.status)}</td>
+      <td class="cell-actions">
+        ${c.status === "active" ? '<button class="btn-link" data-action="sync">Sincronizar</button>' : ""}
+        ${c.status === "active" ? '<button class="btn-link danger" data-action="revoke">Revogar</button>' : ""}
+      </td>
+    </tr>`).join("");
   const backupRows = maintenance.backups.map((b) => `
     <tr data-backup="${esc(b.name)}">
       <td>${esc(b.name)}</td>
@@ -4764,6 +4803,58 @@ async function viewSettings() {
       <label>Limite anual <input name="annual_limit" class="num" value="81.000,00"></label>
       <button type="submit">Criar perfil</button>
       <button type="button" data-action="cancel-profile-edit" class="btn-link" hidden>Cancelar edição</button>
+    </form>
+
+    <h3>Plataforma e integrações (Open Finance, Pix, DDA, NFS-e)</h3>
+    <p class="section-caption">Provedores reais são configurados por variáveis de ambiente no
+      servidor (${esc(platform?.open_finance_provider || "mock")} /
+      ${esc(platform?.pix_provider || "mock")} /
+      ${esc(platform?.nfse_provider || "mock")}); sem credenciais, o modo simulado permite
+      homologar o fluxo localmente. Tokens ficam cifrados e nunca são exibidos.</p>
+
+    <h4>Open Finance</h4>
+    <form id="of-form" class="form-row form-flex">
+      <label>Conta <select name="account_id" required>
+        <option value="">— escolher —</option>
+        ${selectOptions(cache.accounts || [])}
+      </select></label>
+      <label>Provedor
+        <select name="provider">
+          <option value="mock">Simulado (mock)</option>
+          <option value="http">Agregador HTTP</option>
+        </select>
+      </label>
+      <label>ID da conta no provedor <input name="external_account_id" maxlength="120"></label>
+      <label>Token de acesso <input type="password" name="access_token" maxlength="500" autocomplete="off"></label>
+      <button type="submit">Conectar</button>
+    </form>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Provedor</th><th>Conta externa</th><th>Conta local</th><th>Status</th><th></th></tr></thead>
+        <tbody>${connectionRows || '<tr><td colspan="5" class="placeholder">Nenhuma conexão Open Finance.</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <h4>DDA — importar boletos em lote</h4>
+    <p class="section-caption">Cole uma linha digitável por linha; duplicados são ignorados.</p>
+    <form id="dda-form" class="form-row form-flex">
+      <label>Conta (opcional) <select name="account_id">
+        <option value="">— sem conta —</option>
+        ${selectOptions(cache.accounts || [])}
+      </select></label>
+      <label>Linhas digitáveis <textarea name="text" rows="3" cols="60" placeholder="uma linha digitável por linha"></textarea></label>
+      <button type="submit">Importar boletos</button>
+    </form>
+
+    <h4>Privacidade (LGPD)</h4>
+    <p class="section-caption">Exporte uma cópia dos dados deste perfil ou apague todos os dados dele.
+      A exclusão mantém o perfil vazio (com as categorias padrão) e não afeta outros perfis.</p>
+    <div class="form-row form-flex">
+      <a class="btn-link" href="/api/platform/lgpd/export" download>Exportar meus dados (JSON)</a>
+    </div>
+    <form id="lgpd-delete-form" class="form-row form-flex">
+      <label>Digite APAGAR <input name="confirm" placeholder="APAGAR" required></label>
+      <button type="submit" class="btn-danger">Apagar dados do perfil</button>
     </form>
 
     <h3>Banco de dados</h3>
@@ -5008,6 +5099,82 @@ async function viewSettings() {
         body: JSON.stringify({ confirm: f.confirm.value }),
       });
       window.location.href = "/login";
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById("of-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      const created = await api("/api/platform/open-finance/connections", {
+        method: "POST",
+        body: JSON.stringify({
+          account_id: Number(f.account_id.value),
+          provider: f.provider.value,
+          external_account_id: f.external_account_id.value.trim(),
+          access_token: f.access_token.value.trim(),
+        }),
+      });
+      toast(`Conexão Open Finance #${created.id} criada!`);
+      await viewSettings();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  app.querySelectorAll("tr[data-connection-id]").forEach((tr) => {
+    const cid = Number(tr.dataset.connectionId);
+    const syncBtn = tr.querySelector('[data-action="sync"]');
+    if (syncBtn) syncBtn.addEventListener("click", async () => {
+      try {
+        const result = await api(`/api/platform/open-finance/connections/${cid}/sync`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        toast(`Sync: ${result.imported} importado(s), ${result.skipped_duplicates} duplicado(s) ignorado(s).`);
+        await viewSettings();
+      } catch (err) { toast(err.message, true); }
+    });
+    const revokeBtn = tr.querySelector('[data-action="revoke"]');
+    if (revokeBtn) revokeBtn.addEventListener("click", async () => {
+      if (!confirmAction("Revogar esta conexão Open Finance? Os tokens serão apagados.")) return;
+      try {
+        await api(`/api/platform/open-finance/connections/${cid}`, { method: "DELETE" });
+        toast("Conexão revogada.");
+        await viewSettings();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
+
+  document.getElementById("dda-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const lines = f.text.value.split("\n").map((s) => s.trim()).filter(Boolean);
+    if (!lines.length) { toast("Cole ao menos uma linha digitável.", true); return; }
+    try {
+      const result = await api("/api/platform/dda/import", {
+        method: "POST",
+        body: JSON.stringify({
+          lines,
+          account_id: f.account_id.value ? Number(f.account_id.value) : null,
+        }),
+      });
+      const invalidNote = result.invalid?.length ? ` ${result.invalid.length} inválida(s).` : "";
+      toast(`${result.created} boleto(s) criado(s), ${result.skipped_duplicates} duplicado(s) ignorado(s).${invalidNote}`);
+      f.reset();
+    } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById("lgpd-delete-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    if (!confirmAction("Apagar TODOS os dados deste perfil? Esta ação não pode ser desfeita.")) return;
+    try {
+      await api("/api/platform/lgpd/delete-profile-data", {
+        method: "POST",
+        body: JSON.stringify({ confirm: f.confirm.value }),
+      });
+      toast("Dados do perfil apagados.");
+      await refreshCache();
+      await viewSettings();
     } catch (err) { toast(err.message, true); }
   });
 }

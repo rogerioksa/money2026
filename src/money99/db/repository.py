@@ -26,6 +26,7 @@ from money99.db.models import (
     InvestmentEventRow,
     InvoiceItemRow,
     InvoiceRow,
+    OpenFinanceConnectionRow,
     ProfileRow,
     PurposeCheckinRow,
     PurposeCycleRow,
@@ -50,6 +51,7 @@ from money99.domain.business import (
 from money99.domain.cost_center import CostCenter
 from money99.domain.favorecido import Favorecido
 from money99.domain.investments import InvestmentAsset, InvestmentEvent
+from money99.domain.open_finance import OpenFinanceConnection
 from money99.domain.profile import Profile, ProfileKind
 from money99.domain.purpose import PurposeCheckin, PurposeCycle
 from money99.domain.reconcile import ReconcileSession
@@ -76,6 +78,7 @@ _SCOPED_TABLES = (
     ReconcileSessionRow,
     ScheduledTransactionRow,
     AlertRuleRow,
+    OpenFinanceConnectionRow,
 )
 
 
@@ -180,7 +183,8 @@ class Repository:
                       CostCenterRow, BudgetRow, CategoryRow, AnnualBudgetRow,
                       CatalogItemRow, InvoiceRow, TimeEntryRow, CardInvoiceRow,
                       InvestmentAssetRow, InvestmentEventRow,
-                      ReconcileSessionRow, ScheduledTransactionRow, AlertRuleRow):
+                      ReconcileSessionRow, ScheduledTransactionRow, AlertRuleRow,
+                      OpenFinanceConnectionRow):
             used = self.session.scalar(
                 select(func.count()).select_from(model).where(
                     model.profile_id == profile_id
@@ -199,7 +203,8 @@ class Repository:
                       TitleRow, AnnualBudgetRow, TransactionRow, AccountRow,
                       InvoiceRow, TimeEntryRow, CatalogItemRow,
                       CardInvoiceRow, InvestmentEventRow, InvestmentAssetRow,
-                      ReconcileSessionRow, ScheduledTransactionRow, AlertRuleRow):
+                      ReconcileSessionRow, ScheduledTransactionRow, AlertRuleRow,
+                      OpenFinanceConnectionRow):
             self.session.query(model).filter(model.profile_id == profile_id).delete()
         self.session.delete(row)
 
@@ -376,6 +381,8 @@ class Repository:
             doc_issued=txn.doc_issued,
             cost_center_id=txn.cost_center_id,
             title_id=txn.title_id,
+            external_id=txn.external_id or "",
+            updated_at=txn.updated_at or _now_stamp(),
         )
         for split in txn.splits:
             row.splits.append(
@@ -415,6 +422,8 @@ class Repository:
         row.doc_issued = txn.doc_issued
         row.cost_center_id = txn.cost_center_id
         row.title_id = txn.title_id
+        row.external_id = txn.external_id or row.external_id or ""
+        row.updated_at = _now_stamp()
         row.splits.clear()
         for split in txn.splits:
             row.splits.append(
@@ -965,6 +974,7 @@ class Repository:
             installment_total=title.installment_total,
             invoice_id=title.invoice_id,
             card_invoice_id=title.card_invoice_id,
+            updated_at=title.updated_at or _now_stamp(),
         )
         self.session.add(row)
         self.session.flush()
@@ -996,6 +1006,7 @@ class Repository:
         row.installment_total = title.installment_total
         row.invoice_id = title.invoice_id
         row.card_invoice_id = title.card_invoice_id
+        row.updated_at = _now_stamp()
         return self._to_title(row)
 
     def delete_title(self, title_id: int) -> None:
@@ -1059,6 +1070,7 @@ class Repository:
             installment_total=row.installment_total or 1,
             invoice_id=row.invoice_id,
             card_invoice_id=row.card_invoice_id,
+            updated_at=row.updated_at or "",
         )
 
     # --- favorecidos ---
@@ -1249,6 +1261,10 @@ class Repository:
             cost_center_id=invoice.cost_center_id,
             notes=_norm_text(invoice.notes),
             pix_key=invoice.pix_key or "",
+            pix_txid=invoice.pix_txid or "",
+            pix_status=invoice.pix_status or "",
+            nfse_protocol=invoice.nfse_protocol or "",
+            nfse_status=invoice.nfse_status or "",
             discount_amount=invoice.discount_amount,
         )
         self.session.add(row)
@@ -1303,6 +1319,10 @@ class Repository:
         row.cost_center_id = invoice.cost_center_id
         row.notes = _norm_text(invoice.notes)
         row.pix_key = invoice.pix_key or ""
+        row.pix_txid = invoice.pix_txid or ""
+        row.pix_status = invoice.pix_status or ""
+        row.nfse_protocol = invoice.nfse_protocol or ""
+        row.nfse_status = invoice.nfse_status or ""
         row.discount_amount = invoice.discount_amount
         self.session.flush()
         return self._to_invoice(row)
@@ -1338,6 +1358,10 @@ class Repository:
             cost_center_id=row.cost_center_id,
             notes=row.notes or "",
             pix_key=row.pix_key or "",
+            pix_txid=row.pix_txid or "",
+            pix_status=row.pix_status or "",
+            nfse_protocol=row.nfse_protocol or "",
+            nfse_status=row.nfse_status or "",
             discount_amount=row.discount_amount or 0,
             items=items,
         )
@@ -1595,6 +1619,192 @@ class Repository:
             notes=row.notes or "",
         )
 
+    # --- plataforma: Open Finance, Pix/NFS-e e sync ----------
+
+    def get_transaction_by_external_id(
+        self, account_id: int, external_id: str
+    ) -> Transaction | None:
+        if not external_id:
+            return None
+        stmt = select(TransactionRow).where(
+            TransactionRow.account_id == account_id,
+            TransactionRow.external_id == external_id,
+        )
+        stmt = self._scope(stmt, TransactionRow)
+        row = self.session.scalar(stmt)
+        return self._to_transaction(row) if row else None
+
+    def get_invoice_by_pix_txid(self, txid: str) -> Invoice | None:
+        if not txid:
+            return None
+        stmt = select(InvoiceRow).where(InvoiceRow.pix_txid == txid)
+        stmt = self._scope(stmt, InvoiceRow)
+        row = self.session.scalar(stmt)
+        return self._to_invoice(row) if row else None
+
+    def find_invoice_profile_id_by_pix_txid(self, txid: str) -> int | None:
+        """Perfil dono da fatura com este Pix txid (webhook sem sessão)."""
+        if not txid:
+            return None
+        stmt = (
+            select(InvoiceRow.profile_id)
+            .where(InvoiceRow.pix_txid == txid)
+            .limit(1)
+        )
+        return self.session.scalar(stmt)
+
+    def list_open_finance_connections(self) -> list[OpenFinanceConnection]:
+        stmt = select(OpenFinanceConnectionRow).order_by(OpenFinanceConnectionRow.id)
+        stmt = self._scope(stmt, OpenFinanceConnectionRow)
+        return [self._to_connection(row) for row in self.session.scalars(stmt)]
+
+    def get_open_finance_connection(self, connection_id: int) -> OpenFinanceConnection:
+        row = self.session.get(OpenFinanceConnectionRow, connection_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"conexão {connection_id} não encontrada")
+        return self._to_connection(row)
+
+    def add_open_finance_connection(
+        self, connection: OpenFinanceConnection
+    ) -> OpenFinanceConnection:
+        self.get_account(connection.account_id)
+        row = OpenFinanceConnectionRow(
+            profile_id=self.profile_id,
+            provider=connection.provider,
+            external_account_id=connection.external_account_id or "",
+            account_id=connection.account_id,
+            status=connection.status,
+            scopes=connection.scopes or "",
+            access_token_enc=connection.access_token_enc or "",
+            refresh_token_enc=connection.refresh_token_enc or "",
+            token_expires_at=connection.token_expires_at or "",
+            consent_expires_at=connection.consent_expires_at or "",
+            created_at=connection.created_at or _now_stamp(),
+        )
+        self.session.add(row)
+        self.session.flush()
+        return self._to_connection(row)
+
+    def update_open_finance_connection(
+        self, connection: OpenFinanceConnection
+    ) -> OpenFinanceConnection:
+        if connection.id is None:
+            raise ValueError("conexão sem id")
+        row = self.session.get(OpenFinanceConnectionRow, connection.id)
+        if row is None:
+            raise LookupError(f"conexão {connection.id} não encontrada")
+        row.status = connection.status
+        row.scopes = connection.scopes or ""
+        row.access_token_enc = connection.access_token_enc
+        row.refresh_token_enc = connection.refresh_token_enc
+        row.token_expires_at = connection.token_expires_at or ""
+        row.consent_expires_at = connection.consent_expires_at or ""
+        self.session.flush()
+        return self._to_connection(row)
+
+    def delete_open_finance_connection(self, connection_id: int) -> None:
+        row = self.session.get(OpenFinanceConnectionRow, connection_id)
+        if row is None:
+            raise LookupError(f"conexão {connection_id} não encontrada")
+        self.session.delete(row)
+
+    def _to_connection(self, row: OpenFinanceConnectionRow) -> OpenFinanceConnection:
+        return OpenFinanceConnection(
+            id=row.id,
+            provider=row.provider or "mock",
+            external_account_id=row.external_account_id or "",
+            account_id=row.account_id,
+            status=row.status or "active",
+            scopes=row.scopes or "",
+            access_token_enc=row.access_token_enc or "",
+            refresh_token_enc=row.refresh_token_enc or "",
+            token_expires_at=row.token_expires_at or "",
+            consent_expires_at=row.consent_expires_at or "",
+            created_at=row.created_at or "",
+        )
+
+    def list_updated_since(
+        self, *, model, since: str, account_id: int | None = None
+    ) -> list:
+        """Linhas com `updated_at` posterior a `since` (vazios = legado, entram)."""
+        stmt = select(model).where(
+            (model.updated_at > since) | (model.updated_at == "")
+        )
+        if hasattr(model, "profile_id"):
+            stmt = self._scope(stmt, model)
+        if account_id is not None and hasattr(model, "account_id"):
+            stmt = stmt.where(model.account_id == account_id)
+        stmt = stmt.order_by(model.updated_at, model.id)
+        converter = self._to_transaction if model is TransactionRow else self._to_title
+        return [converter(row) for row in self.session.scalars(stmt)]
+
+    def delete_profile_data(self) -> dict[str, int]:
+        """LGPD: apaga todos os dados do perfil atual (mantém o perfil vazio)."""
+        if self.profile_id is None:
+            raise ValueError("nenhum perfil ativo")
+        profile_id = self.profile_id
+        counts: dict[str, int] = {}
+
+        def delete_model(model, label: str) -> None:
+            result = self.session.execute(
+                delete(model).where(model.profile_id == profile_id)
+            )
+            counts[label] = int(result.rowcount or 0)
+
+        # Itens de fatura via faturas do perfil (sem profile_id próprio).
+        result = self.session.execute(
+            delete(InvoiceItemRow).where(
+                InvoiceItemRow.invoice_id.in_(
+                    select(InvoiceRow.id).where(InvoiceRow.profile_id == profile_id)
+                )
+            )
+        )
+        counts["invoice_items"] = int(result.rowcount or 0)
+        result = self.session.execute(
+            delete(PurposeCheckinRow).where(
+                PurposeCheckinRow.cycle_id.in_(
+                    select(PurposeCycleRow.id).where(
+                        PurposeCycleRow.profile_id == profile_id
+                    )
+                )
+            )
+        )
+        counts["purpose_checkins"] = int(result.rowcount or 0)
+        result = self.session.execute(
+            delete(SplitRow).where(
+                SplitRow.transaction_id.in_(
+                    select(TransactionRow.id).where(
+                        TransactionRow.profile_id == profile_id
+                    )
+                )
+            )
+        )
+        counts["splits"] = int(result.rowcount or 0)
+        for model, label in (
+            (TransactionRow, "transactions"),
+            (TitleRow, "titles"),
+            (InvoiceRow, "invoices"),
+            (TimeEntryRow, "time_entries"),
+            (ScheduledTransactionRow, "scheduled_transactions"),
+            (AlertRuleRow, "alert_rules"),
+            (ReconcileSessionRow, "reconcile_sessions"),
+            (OpenFinanceConnectionRow, "open_finance_connections"),
+            (CardInvoiceRow, "card_invoices"),
+            (InvestmentEventRow, "investment_events"),
+            (InvestmentAssetRow, "investment_assets"),
+            (CatalogItemRow, "catalog_items"),
+            (FavorecidoRow, "favorecidos"),
+            (CostCenterRow, "cost_centers"),
+            (BudgetRow, "budgets"),
+            (AnnualBudgetRow, "annual_budgets"),
+            (PurposeCycleRow, "purpose_cycles"),
+            (CategoryRow, "categories"),
+            (AccountRow, "accounts"),
+        ):
+            delete_model(model, label)
+        self.session.flush()
+        return counts
+
     # --- centros de custo ---
     def list_cost_centers(self, *, active_only: bool = False) -> list[CostCenter]:
         stmt = select(CostCenterRow).order_by(CostCenterRow.name)
@@ -1818,6 +2028,8 @@ class Repository:
             reconciled=row.reconciled,
             reconciled_at=row.reconciled_at or "",
             reconcile_session_id=row.reconcile_session_id,
+            external_id=row.external_id or "",
+            updated_at=row.updated_at or "",
             doc_issued=bool(row.doc_issued),
             title_id=row.title_id,
         )

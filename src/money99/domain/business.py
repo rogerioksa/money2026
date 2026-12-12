@@ -117,6 +117,10 @@ class Invoice:
     cost_center_id: int | None = None
     notes: str = ""
     pix_key: str = ""
+    pix_txid: str = ""
+    pix_status: str = ""  # pending|paid|...
+    nfse_protocol: str = ""
+    nfse_status: str = ""
     discount_amount: int = 0  # centavos
     items: list[InvoiceItem] = field(default_factory=list)
     id: int | None = field(default=None, compare=False)

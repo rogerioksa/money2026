@@ -17,8 +17,9 @@ def _resource_folder(name: str) -> str:
     return str(_resource_base() / "web" / name)
 
 
-# Rotas acessíveis sem sessão autenticada.
-_PUBLIC_PREFIXES = ("/static", "/api/auth")
+# Rotas acessíveis sem sessão autenticada. O webhook Pix exige assinatura
+# HMAC (ou sessão autenticada quando nenhum segredo está configurado).
+_PUBLIC_PREFIXES = ("/static", "/api/auth", "/api/platform/pix/webhook")
 
 
 def create_app(database_path: str | None = None) -> Flask:

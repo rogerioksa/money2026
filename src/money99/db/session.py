@@ -28,7 +28,7 @@ DEFAULT_CATEGORIES = [
 
 # Versão lógica do schema. Incrementar quando houver migração que exija backup
 # mesmo sem colunas novas (ex.: backfill de dados).
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 BACKUP_PREFIX = "money99-"
 
 _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
@@ -76,6 +76,8 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("doc_issued", "BOOLEAN"),
         ("cost_center_id", "INTEGER"),
         ("title_id", "INTEGER"),
+        ("external_id", "VARCHAR(120)"),
+        ("updated_at", "VARCHAR(19)"),
     ],
     "splits": [
         ("transaction_id", "INTEGER"),
@@ -112,6 +114,15 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("installment_total", "INTEGER"),
         ("invoice_id", "INTEGER"),
         ("card_invoice_id", "INTEGER"),
+        ("updated_at", "VARCHAR(19)"),
+    ],
+    "invoices": [
+        ("pix_key", "VARCHAR(120)"),
+        ("pix_txid", "VARCHAR(40)"),
+        ("pix_status", "VARCHAR(20)"),
+        ("nfse_protocol", "VARCHAR(80)"),
+        ("nfse_status", "VARCHAR(20)"),
+        ("discount_amount", "INTEGER"),
     ],
     "favorecidos": [
         ("profile_id", "INTEGER"),
@@ -289,6 +300,7 @@ def _seed_profiles(engine: Engine) -> None:
             "purpose_cycles", "catalog_items", "invoices", "time_entries",
             "card_invoices", "investment_assets", "investment_events",
             "reconcile_sessions", "scheduled_transactions", "alert_rules",
+            "open_finance_connections",
         )
         for table in tables:
             conn.execute(
@@ -424,6 +436,18 @@ def _migrate(engine: Engine) -> None:
                 "CREATE INDEX IF NOT EXISTS ix_transactions_profile_description"
                 " ON transactions (profile_id, description)"
             ))
+            conn.execute(text(
+                "UPDATE transactions SET external_id = '' WHERE external_id IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE transactions SET updated_at = '' WHERE updated_at IS NULL"
+            ))
+            # Idempotência de sync/importação: um external_id por conta/perfil.
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_external_id"
+                " ON transactions (profile_id, account_id, external_id)"
+                " WHERE external_id <> ''"
+            ))
         if inspector.has_table("budgets"):
             conn.execute(text(
                 "UPDATE budgets SET planned = 0 WHERE planned IS NULL"
@@ -454,6 +478,30 @@ def _migrate(engine: Engine) -> None:
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_titles_recurrence_id"
                 " ON titles (recurrence_id)"
+            ))
+            conn.execute(text(
+                "UPDATE titles SET updated_at = '' WHERE updated_at IS NULL"
+            ))
+        if inspector.has_table("invoices"):
+            conn.execute(text(
+                "UPDATE invoices SET pix_key = '' WHERE pix_key IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE invoices SET pix_txid = '' WHERE pix_txid IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE invoices SET pix_status = '' WHERE pix_status IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE invoices SET nfse_protocol = ''"
+                " WHERE nfse_protocol IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE invoices SET nfse_status = '' WHERE nfse_status IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE invoices SET discount_amount = 0"
+                " WHERE discount_amount IS NULL"
             ))
         if inspector.has_table("annual_budgets"):
             conn.execute(text(

@@ -56,6 +56,14 @@ class TransactionRow(Base):
     __tablename__ = "transactions"
     __table_args__ = (
         Index("ix_transactions_profile_description", "profile_id", "description"),
+        Index(
+            "uq_transactions_external_id",
+            "profile_id",
+            "account_id",
+            "external_id",
+            unique=True,
+            sqlite_where=sa_text("external_id <> ''"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -77,6 +85,8 @@ class TransactionRow(Base):
     doc_issued: Mapped[bool] = mapped_column(Boolean, default=False)  # MEI: NF emitida
     cost_center_id: Mapped[int | None] = mapped_column(ForeignKey("cost_centers.id"), nullable=True)
     title_id: Mapped[int | None] = mapped_column(ForeignKey("titles.id"), nullable=True)
+    external_id: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    updated_at: Mapped[str] = mapped_column(String(19), default="", server_default="")
 
     splits: Mapped[list[SplitRow]] = relationship(
         back_populates="transaction", cascade="all, delete-orphan"
@@ -142,6 +152,7 @@ class TitleRow(Base):
     card_invoice_id: Mapped[int | None] = mapped_column(
         ForeignKey("card_invoices.id"), nullable=True
     )
+    updated_at: Mapped[str] = mapped_column(String(19), default="", server_default="")
 
 
 class CardInvoiceRow(Base):
@@ -192,6 +203,10 @@ class InvoiceRow(Base):
     )
     notes: Mapped[str] = mapped_column(Text, default="")
     pix_key: Mapped[str] = mapped_column(String(120), default="")
+    pix_txid: Mapped[str] = mapped_column(String(40), default="")
+    pix_status: Mapped[str] = mapped_column(String(20), default="")
+    nfse_protocol: Mapped[str] = mapped_column(String(80), default="")
+    nfse_status: Mapped[str] = mapped_column(String(20), default="")
     discount_amount: Mapped[int] = mapped_column(Integer, default=0)  # centavos
 
     items: Mapped[list[InvoiceItemRow]] = relationship(
@@ -322,6 +337,23 @@ class AlertRuleRow(Base):
     threshold_pct: Mapped[int] = mapped_column(Integer, default=80)
     min_balance_cents: Mapped[int] = mapped_column(Integer, default=0)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class OpenFinanceConnectionRow(Base):
+    __tablename__ = "open_finance_connections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    provider: Mapped[str] = mapped_column(String(30), default="mock")
+    external_account_id: Mapped[str] = mapped_column(String(120), default="")
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    status: Mapped[str] = mapped_column(String(12), default="active")
+    scopes: Mapped[str] = mapped_column(String(200), default="accounts,transactions")
+    access_token_enc: Mapped[str] = mapped_column(Text, default="")
+    refresh_token_enc: Mapped[str] = mapped_column(Text, default="")
+    token_expires_at: Mapped[str] = mapped_column(String(19), default="")
+    consent_expires_at: Mapped[str] = mapped_column(String(19), default="")
+    created_at: Mapped[str] = mapped_column(String(19), default="")
 
 
 class CostCenterRow(Base):
