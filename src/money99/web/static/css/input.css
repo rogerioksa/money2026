@@ -643,6 +643,10 @@
     @apply flex flex-wrap items-center gap-2 border-t border-stone-200 pt-1 text-xs;
   }
 
+  .recon-session {
+    @apply flex basis-full flex-wrap items-center gap-2 border-t border-stone-200 pt-1 text-xs;
+  }
+
   .recon-actions {
     @apply ml-auto flex items-center gap-3;
   }

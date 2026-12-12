@@ -28,7 +28,7 @@ DEFAULT_CATEGORIES = [
 
 # Versão lógica do schema. Incrementar quando houver migração que exija backup
 # mesmo sem colunas novas (ex.: backfill de dados).
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 BACKUP_PREFIX = "money99-"
 
 _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
@@ -71,6 +71,8 @@ _EXPECTED_COLUMNS: dict[str, list[tuple[str, str]]] = {
         ("transfer_account_id", "INTEGER"),
         ("notes", "TEXT"),
         ("reconciled", "BOOLEAN"),
+        ("reconciled_at", "VARCHAR(19)"),
+        ("reconcile_session_id", "INTEGER"),
         ("doc_issued", "BOOLEAN"),
         ("cost_center_id", "INTEGER"),
         ("title_id", "INTEGER"),
@@ -286,6 +288,7 @@ def _seed_profiles(engine: Engine) -> None:
             "titles", "favorecidos", "cost_centers", "annual_budgets",
             "purpose_cycles", "catalog_items", "invoices", "time_entries",
             "card_invoices", "investment_assets", "investment_events",
+            "reconcile_sessions", "scheduled_transactions", "alert_rules",
         )
         for table in tables:
             conn.execute(
@@ -327,6 +330,7 @@ _UPPERCASE_COLUMNS: dict[str, tuple[str, ...]] = {
     "time_entries": ("description",),
     "investment_assets": ("ticker", "name"),
     "investment_events": ("notes",),
+    "scheduled_transactions": ("description",),
     "cost_centers": ("name",),
     "purpose_cycles": ("text", "reason"),
     "users": ("username",),
@@ -408,6 +412,9 @@ def _migrate(engine: Engine) -> None:
         if inspector.has_table("transactions"):
             conn.execute(text(
                 "UPDATE transactions SET doc_issued = 0 WHERE doc_issued IS NULL"
+            ))
+            conn.execute(text(
+                "UPDATE transactions SET reconciled_at = '' WHERE reconciled_at IS NULL"
             ))
             conn.execute(text(
                 "UPDATE transactions SET amount = 0 WHERE amount IS NULL"

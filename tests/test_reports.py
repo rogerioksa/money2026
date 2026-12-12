@@ -57,7 +57,7 @@ def test_spending_income_kind(tmp_path):
     repo, _, _ = seed(setup_db(tmp_path))
     result = spending_by_category(repo, "2026-01-01", "2026-12-31", kind="income")
     assert result == [{"category_id": result[0]["category_id"], "category": "SALÁRIO",
-                       "total": 50000}]
+                       "parent_id": None, "total": 50000}]
 
 
 def test_net_worth(tmp_path):

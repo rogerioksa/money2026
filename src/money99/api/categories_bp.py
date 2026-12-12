@@ -35,6 +35,8 @@ def create_category():
             kind=payload.get("kind", ""),
             parent_id=payload.get("parent_id"),
         )
+    except LookupError as exc:
+        return error(str(exc), 404)
     except (ValueError, TypeError) as exc:
         return error(str(exc))
     return jsonify(_serialize(row)), 201

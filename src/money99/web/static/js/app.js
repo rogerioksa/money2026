@@ -783,11 +783,22 @@ async function viewCardInvoices() {
 // ---------- vista: extrato ----------
 
 function categorySelectHtml(selectedId, allowEmpty = true) {
+  const byParent = new Map();
+  (cache.categories || []).forEach((c) => {
+    const key = c.parent_id || 0;
+    if (!byParent.has(key)) byParent.set(key, []);
+    byParent.get(key).push(c);
+  });
+  const renderLevel = (parentId, depth) => {
+    const items = (byParent.get(parentId) || [])
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+    return items.map((c) => `
+      <option value="${c.id}" ${c.id === selectedId ? "selected" : ""}>${"— ".repeat(depth)}${esc(c.name)}</option>` + renderLevel(c.id, depth + 1)).join("");
+  };
   return `
     ${allowEmpty ? `<option value="" ${selectedId == null ? "selected" : ""}>— sem categoria —</option>` : ""}
-    ${cache.categories.map((c) =>
-      `<option value="${c.id}" ${c.id === selectedId ? "selected" : ""}>${esc(c.name)}</option>`
-    ).join("")}
+    ${renderLevel(0, 0)}
     <option value="__new__">+ Nova categoria…</option>`;
 }
 
@@ -815,10 +826,12 @@ async function viewTransactions() {
   if (filters.account_id) query.set("account_id", filters.account_id);
   if (filters.start) query.set("start", filters.start);
   if (filters.end) query.set("end", filters.end);
-  const [fetchedTxns, allTitles, reconciliation] = await Promise.all([
+  const [fetchedTxns, allTitles, reconciliation, reconcileSessions, scheduledItems] = await Promise.all([
     api(`/api/transactions?${query}`),
     api("/api/titles").catch(() => []),
     accountId ? api(`/api/accounts/${accountId}/reconciliation`) : Promise.resolve(null),
+    accountId ? api(`/api/reconcile/sessions?account_id=${accountId}`).catch(() => []) : Promise.resolve([]),
+    api("/api/scheduled").catch(() => []),
   ]);
   // Busca rápida por descrição (sem acento/caixa), aplicada a transações e títulos previstos.
   const normalizeText = (s) =>
@@ -1087,6 +1100,61 @@ async function viewTransactions() {
           : "Sem transações."
   }</div>`;
 
+  const openSession = (reconcileSessions || []).find((s) => s.status === "open") || null;
+  const lastClosedSession = (reconcileSessions || []).find((s) => s.status === "closed") || null;
+  const SCHEDULE_FREQ_LABELS = {
+    weekly: "Semanal", biweekly: "Quinzenal", monthly: "Mensal",
+    bimonthly: "Bimestral", quarterly: "Trimestral", semiannual: "Semestral", annual: "Anual",
+  };
+  const scheduledRowsHtml = (scheduledItems || []).map((s) => `
+    <tr data-scheduled-id="${s.id}">
+      <td>${esc(s.description || "—")}</td>
+      <td>${fmtDate(s.next_date)}</td>
+      <td>${esc(SCHEDULE_FREQ_LABELS[s.frequency] || s.frequency)}</td>
+      <td class="num ${s.amount < 0 ? "neg" : "pos"}">${fmtMinor(s.amount)}</td>
+      <td>${s.generate_as === "title" ? "Título" : "Lançamento"}</td>
+      <td class="num">${s.generated_count}${s.total_count ? `/${s.total_count}` : ""}</td>
+      <td>${s.active ? "Ativa" : "Pausada"}</td>
+      <td class="cell-actions">
+        <button class="btn-link" data-action="toggle-scheduled">${s.active ? "Pausar" : "Retomar"}</button>
+        <button class="btn-link danger" data-action="delete-scheduled">Excluir</button>
+      </td>
+    </tr>`).join("");
+  const scheduledSection = `
+    <details class="inline-form">
+      <summary>Transações agendadas (${(scheduledItems || []).length})</summary>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th>Descrição</th><th>Próxima</th><th>Frequência</th>
+            <th class="num">Valor</th><th>Gera</th><th class="num">Geradas</th><th>Status</th><th></th></tr></thead>
+          <tbody>${scheduledRowsHtml || '<tr><td colspan="8" class="placeholder">Nenhuma recorrência agendada.</td></tr>'}</tbody>
+        </table>
+      </div>
+      <form id="scheduled-form" class="form-row form-flex">
+        <label>Descrição <input name="description" required maxlength="240"></label>
+        <label>Conta <select name="account_id" required>
+          <option value="">— escolher —</option>
+          ${selectOptions(cache.accounts, accountId)}
+        </select></label>
+        <label>Categoria <select name="category_id">${categorySelectHtml(null)}</select></label>
+        <label>Valor (saída com "-") <input name="amount" class="num" required placeholder="-50,00"></label>
+        <label>Próxima data <input type="date" name="next_date" value="${todayISO()}" required></label>
+        <label>Frequência <select name="frequency">
+          ${Object.entries(SCHEDULE_FREQ_LABELS).map(([v, l]) => `<option value="${v}" ${v === "monthly" ? "selected" : ""}>${l}</option>`).join("")}
+        </select></label>
+        <label>Gerar como
+          <select name="generate_as">
+            <option value="transaction">Lançamento</option>
+            <option value="title">Título a pagar/receber</option>
+          </select>
+        </label>
+        <label>Repetições (0 = sem fim) <input type="number" name="total_count" min="0" value="0" class="num"></label>
+        <label>Até <input type="date" name="end_date"></label>
+        <button type="submit">Agendar</button>
+        <button type="button" class="btn-link" id="scheduled-run-btn">Gerar devidas agora</button>
+      </form>
+    </details>`;
+
   const reconBanner = reconciliation ? `
     <div class="recon-panel">
       <span>Saldo: <b>${fmtMinor(reconciliation.balance)}</b></span>
@@ -1114,6 +1182,26 @@ async function viewTransactions() {
         <button type="button" class="btn-link" id="recon-fill-diff-btn">Usar diferença atual</button>
         <button type="submit">Lançar ajuste</button>
       </form>
+      ${openSession ? `
+      <div class="recon-session">
+        <span>Conciliação aberta: extrato de <b>${fmtDate(openSession.statement_date)}</b>
+          = <b>${fmtMinor(openSession.statement_balance)}</b> ·
+          conciliado até a data: <b>${fmtMinor(openSession.reconciled_total_up_to)}</b> ·
+          diferença: <b class="${openSession.difference === 0 ? "pos" : "neg"}">${fmtMinor(openSession.difference)}</b> ·
+          pendentes até a data: <b>${openSession.pending_count_up_to}</b></span>
+        <button type="button" class="btn-link" id="reconcile-session-upto-btn">Conciliar até a data</button>
+        <button type="button" class="btn-link" id="reconcile-session-close-btn" ${openSession.pending_count_up_to ? "disabled" : ""}>Fechar conciliação</button>
+      </div>` : `
+      <form id="reconcile-session-form" class="recon-adjust-form">
+        <label>Data do extrato <input type="date" name="statement_date" value="${todayISO()}" required></label>
+        <label>Saldo do extrato <input name="statement_balance" class="num" required></label>
+        <button type="submit">Iniciar conciliação</button>
+      </form>`}
+      ${lastClosedSession ? `
+      <div class="recon-session">
+        <span>Última fechada: ${fmtDate(lastClosedSession.statement_date)} = ${fmtMinor(lastClosedSession.statement_balance)}</span>
+        <button type="button" class="btn-link" id="reconcile-session-reopen-btn" data-session-id="${lastClosedSession.id}">Reabrir</button>
+      </div>` : ""}
     </div>` : "";
 
   const currentTxns = txns.filter((t) => t.date <= today);
@@ -1147,6 +1235,7 @@ async function viewTransactions() {
     </form>
     <datalist id="txn-search-options"></datalist>
     ${reconBanner}
+    ${scheduledSection}
     <div class="txn-scroll">
       ${rows}
     </div>
@@ -1341,6 +1430,122 @@ async function viewTransactions() {
       }
     });
   }
+
+  // Conciliação formal (sessão com saldo/data do extrato)
+  const sessionForm = document.getElementById("reconcile-session-form");
+  if (sessionForm && accountId) {
+    sessionForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const balance = parseBRL(sessionForm.statement_balance.value);
+      if (balance === null) { toast("Saldo do extrato inválido", true); return; }
+      try {
+        await api("/api/reconcile/sessions", {
+          method: "POST",
+          body: JSON.stringify({
+            account_id: accountId,
+            statement_date: sessionForm.statement_date.value,
+            statement_balance: balance,
+          }),
+        });
+        toast("Conciliação iniciada!");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+  const sessionUpToBtn = document.getElementById("reconcile-session-upto-btn");
+  if (sessionUpToBtn && openSession) {
+    sessionUpToBtn.addEventListener("click", async () => {
+      try {
+        await api(`/api/reconcile/sessions/${openSession.id}/reconcile`, {
+          method: "POST", body: JSON.stringify({}),
+        });
+        toast("Lançamentos até a data conciliados!");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+  const sessionCloseBtn = document.getElementById("reconcile-session-close-btn");
+  if (sessionCloseBtn && openSession) {
+    sessionCloseBtn.addEventListener("click", async () => {
+      if (!confirmAction("Fechar esta conciliação? Os lançamentos do período ficam travados.")) return;
+      try {
+        await api(`/api/reconcile/sessions/${openSession.id}/close`, { method: "POST" });
+        toast("Conciliação fechada!");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+  const sessionReopenBtn = document.getElementById("reconcile-session-reopen-btn");
+  if (sessionReopenBtn) {
+    sessionReopenBtn.addEventListener("click", async () => {
+      try {
+        await api(`/api/reconcile/sessions/${sessionReopenBtn.dataset.sessionId}/reopen`, { method: "POST" });
+        toast("Conciliação reaberta.");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+
+  // Transações agendadas (criar, pausar/retomar, excluir, gerar devidas)
+  const scheduledForm = document.getElementById("scheduled-form");
+  if (scheduledForm) {
+    wireCategorySelect(scheduledForm.querySelector('[name="category_id"]'));
+  }
+  if (scheduledForm) {
+    scheduledForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const f = scheduledForm;
+      const amount = parseBRL(f.amount.value);
+      if (amount === null || amount === 0) { toast("Valor inválido", true); return; }
+      try {
+        await api("/api/scheduled", {
+          method: "POST",
+          body: JSON.stringify({
+            account_id: Number(f.account_id.value),
+            category_id: f.category_id.value ? Number(f.category_id.value) : null,
+            description: f.description.value,
+            amount,
+            next_date: f.next_date.value,
+            frequency: f.frequency.value,
+            generate_as: f.generate_as.value,
+            total_count: Number(f.total_count.value || 0),
+            end_date: f.end_date.value || "",
+          }),
+        });
+        toast("Recorrência agendada!");
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+  const scheduledRunBtn = document.getElementById("scheduled-run-btn");
+  if (scheduledRunBtn) {
+    scheduledRunBtn.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/scheduled/run", { method: "POST", body: JSON.stringify({}) });
+        toast(`Gerados: ${res.created_transactions} lançamento(s), ${res.created_titles} título(s).`);
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  }
+  app.querySelectorAll("tr[data-scheduled-id]").forEach((tr) => {
+    const item = (scheduledItems || []).find((s) => s.id === Number(tr.dataset.scheduledId));
+    if (!item) return;
+    tr.querySelector('[data-action="toggle-scheduled"]')?.addEventListener("click", async () => {
+      try {
+        await api(`/api/scheduled/${item.id}`, {
+          method: "PUT", body: JSON.stringify({ active: !item.active }),
+        });
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+    tr.querySelector('[data-action="delete-scheduled"]')?.addEventListener("click", async () => {
+      if (!confirmAction("Excluir esta recorrência agendada? Os lançamentos já gerados são mantidos.")) return;
+      try {
+        await api(`/api/scheduled/${item.id}`, { method: "DELETE" });
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
+  });
 
   const reconAdjustForm = document.getElementById("recon-adjust-form");
   if (reconAdjustForm && accountId) {
@@ -2331,6 +2536,12 @@ function wireCategorySelect(select) {
             <option value="income">Receita</option>
           </select>
         </label>
+        <label>Categoria pai
+          <select name="cat-parent">
+            <option value="">— sem pai (principal) —</option>
+            ${(cache.categories || []).map((c) => `<option value="${c.id}">${esc(c.name)} (${c.kind === "income" ? "receita" : "despesa"})</option>`).join("")}
+          </select>
+        </label>
         <button type="button" data-action="save">Criar</button>
         <button type="button" data-action="cancel" class="btn-link">Cancelar</button>
       </div>`;
@@ -2351,6 +2562,8 @@ function wireCategorySelect(select) {
           body: JSON.stringify({
             name,
             kind: container.querySelector('[name="cat-kind"]').value,
+            parent_id: container.querySelector('[name="cat-parent"]').value
+              ? Number(container.querySelector('[name="cat-parent"]').value) : null,
           }),
         });
         await refreshCache();
@@ -2651,7 +2864,7 @@ async function viewReports() {
   const start = `${year}-01-01`;
   const end = `${year}-12-31`;
 
-  const [spending, worth, flow, forecast, dre, byCc, byAccount, budgets, aging] = await Promise.all([
+  const [spending, worth, flow, forecast, dre, byCc, byAccount, budgets, aging, monthlyBudgets, incomeBudgets, alertRules] = await Promise.all([
     api(`/api/reports/spending?start=${start}&end=${end}`),
     api("/api/reports/net-worth"),
     api(`/api/reports/cash-flow?start=${start}&end=${end}`),
@@ -2661,6 +2874,9 @@ async function viewReports() {
     api(`/api/reports/by-account?start=${start}&end=${end}`).catch(() => []),
     api(`/api/budgets?year=${year}`).catch(() => []),
     api("/api/reports/aging").catch(() => null),
+    api(`/api/budgets?year=${year}&month=${new Date().getMonth() + 1}`).catch(() => []),
+    api(`/api/budgets?year=${year}&kind=income`).catch(() => []),
+    api("/api/alerts").catch(() => []),
   ]);
 
   const spendRows = spending.map((r) => `
@@ -2700,6 +2916,41 @@ async function viewReports() {
   const budgetPlannedTotal = budgets.reduce((s, r) => s + (r.annual_planned || 0), 0);
   const budgetActualTotal = budgets.reduce((s, r) => s + (r.annual_actual || 0), 0);
   const budgetRemainingTotal = budgetPlannedTotal - budgetActualTotal;
+  const monthlyBudgetRows = (monthlyBudgets || []).map((r) => `
+    <tr>
+      <td>${esc(r.category)}</td>
+      <td class="num">${fmtMinor(r.planned)}</td>
+      <td class="num">${fmtMinor(r.actual)}</td>
+      <td class="num ${r.remaining < 0 ? "neg" : "pos"}">${fmtMinor(r.remaining)}</td>
+    </tr>`).join("");
+  const incomeBudgetRows = (incomeBudgets || []).map((r) => `
+    <tr>
+      <td>${esc(r.category)}</td>
+      <td class="num">${fmtMinor(r.annual_planned)}</td>
+      <td class="num">${fmtMinor(r.annual_actual)}</td>
+      <td class="num ${r.annual_remaining < 0 ? "neg" : "pos"}">${fmtMinor(r.annual_remaining)}</td>
+    </tr>`).join("");
+  const ALERT_RULE_LABELS = {
+    percent_budget: "Gasto ≥ limiar % do orçamento",
+    min_balance: "Saldo abaixo do mínimo",
+    overdue_titles: "Títulos vencidos",
+    duplicate_charge: "Possível cobrança duplicada",
+  };
+  const alertRuleRows = (alertRules || []).map((rule) => `
+    <tr data-rule-id="${rule.id}">
+      <td>${esc(ALERT_RULE_LABELS[rule.type] || rule.type)}</td>
+      <td>${rule.scope_type === "category"
+        ? esc(cache.categories.find((c) => c.id === rule.scope_id)?.name || "—")
+        : rule.scope_type === "account"
+          ? esc(cache.accounts.find((a) => a.id === rule.scope_id)?.name || "—")
+          : "Geral"}</td>
+      <td class="num">${rule.type === "percent_budget"
+        ? `${rule.threshold_pct}%`
+        : rule.type === "min_balance" ? fmtMinor(rule.min_balance_cents || 0) : "—"}</td>
+      <td class="cell-actions">
+        <button class="btn-link danger" data-action="delete-rule">Excluir</button>
+      </td>
+    </tr>`).join("");
   const agingBuckets = [
     ["current", "A vencer"],
     ["overdue_1_30", "Vencido 1–30 dias"],
@@ -2781,13 +3032,68 @@ async function viewReports() {
       </table>
     </div>
     <details class="inline-form">
-      <summary>Definir orçamento anual</summary>
+      <summary>Definir orçamento (mensal e/ou anual)</summary>
       <form id="report-budget-form" class="form-row form-flex">
-        <label>Categoria <select name="category_id">${selectOptions(expenseCats)}</select></label>
-        <label>Valor anual <input name="annual_planned" value="0,00" class="num"></label>
+        <label>Categoria <select name="category_id">${categorySelectHtml(null)}</select></label>
+        <label>Mês
+          <select name="month">
+            ${["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"].map((m, i) => `<option value="${i + 1}" ${i + 1 === new Date().getMonth() + 1 ? "selected" : ""}>${m}</option>`).join("")}
+          </select>
+        </label>
+        <label>Valor mensal <input name="planned" class="num" placeholder="(manter)"></label>
+        <label>Valor anual <input name="annual_planned" class="num" placeholder="(manter)"></label>
         <button type="submit">Salvar orçamento</button>
       </form>
     </details>
+
+    <h3>Orçamento do mês (realizado)</h3>
+    <p class="section-caption">Planejado mensal registrado por categoria (sem ele, vale a cota mensal do anual).</p>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Categoria</th><th class="num">Planejado</th><th class="num">Realizado</th>
+          <th class="num">Saldo</th></tr></thead>
+        <tbody>${monthlyBudgetRows || '<tr><td colspan="4" class="placeholder">Sem orçamento para este mês.</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <h3>Orçamento de receitas do ano</h3>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Categoria</th><th class="num">Planejado</th><th class="num">Realizado</th>
+          <th class="num">Saldo</th></tr></thead>
+        <tbody>${incomeBudgetRows || '<tr><td colspan="4" class="placeholder">Sem orçamento de receitas.</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <h3>Alertas configuráveis</h3>
+    <p class="section-caption">Regras próprias avaliadas no painel ("Precisa de atenção"), além dos alertas automáticos.</p>
+    <div class="table-wrap">
+      <table class="grid">
+        <thead><tr><th>Tipo</th><th>Escopo</th><th class="num">Limiar</th><th></th></tr></thead>
+        <tbody>${alertRuleRows || '<tr><td colspan="4" class="placeholder">Nenhuma regra configurada.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <form id="alert-rule-form" class="form-row form-flex">
+      <label>Tipo
+        <select name="type">
+          <option value="percent_budget">Gasto ≥ % do orçamento (categoria)</option>
+          <option value="min_balance">Saldo abaixo do mínimo (conta)</option>
+          <option value="overdue_titles">Títulos vencidos</option>
+          <option value="duplicate_charge">Possível cobrança duplicada</option>
+        </select>
+      </label>
+      <label>Categoria <select name="category_id">
+        <option value="">— nenhuma —</option>
+        ${(cache.categories || []).map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}
+      </select></label>
+      <label>Conta <select name="account_id">
+        <option value="">— nenhuma —</option>
+        ${selectOptions(cache.accounts)}
+      </select></label>
+      <label>Limiar (%) <input name="threshold_pct" type="number" min="1" max="1000" value="80" class="num"></label>
+      <label>Saldo mínimo <input name="min_balance" value="0,00" class="num"></label>
+      <button type="submit">Adicionar regra</button>
+    </form>
 
     <h3>Projeção de fluxo de caixa (12 meses)</h3>
     <p class="section-caption">Inclui transações futuras e o saldo em aberto dos
@@ -2956,26 +3262,66 @@ async function viewReports() {
     });
   }
 
+  wireCategorySelect(document.querySelector('#report-budget-form [name="category_id"]'));
   document.getElementById("report-budget-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const f = ev.target;
-    const annualPlanned = parseBRL(f.annual_planned.value);
-    if (annualPlanned === null || annualPlanned < 0) {
-      toast("Valor inválido", true);
+    const payload = {
+      year,
+      month: Number(f.month.value),
+      category_id: Number(f.category_id.value),
+    };
+    if (f.planned.value.trim()) {
+      const planned = parseBRL(f.planned.value);
+      if (planned === null || planned < 0) { toast("Valor mensal inválido", true); return; }
+      payload.planned = planned;
+    }
+    if (f.annual_planned.value.trim()) {
+      const annualPlanned = parseBRL(f.annual_planned.value);
+      if (annualPlanned === null || annualPlanned < 0) { toast("Valor anual inválido", true); return; }
+      payload.annual_planned = annualPlanned;
+    }
+    if (payload.planned === undefined && payload.annual_planned === undefined) {
+      toast("Informe o valor mensal e/ou anual.", true);
       return;
     }
     try {
-      await api("/api/budgets", {
-        method: "PUT",
-        body: JSON.stringify({
-          year,
-          category_id: Number(f.category_id.value),
-          annual_planned: annualPlanned,
-        }),
-      });
-      toast("Orçamento anual salvo!");
+      await api("/api/budgets", { method: "PUT", body: JSON.stringify(payload) });
+      toast("Orçamento salvo!");
       navigate();
     } catch (err) { toast(err.message, true); }
+  });
+
+  document.getElementById("alert-rule-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const type = f.type.value;
+    const payload = { type, scope_type: "global", scope_id: null, active: true };
+    if (type === "percent_budget") {
+      if (!f.category_id.value) { toast("Escolha a categoria da regra.", true); return; }
+      payload.scope_type = "category";
+      payload.scope_id = Number(f.category_id.value);
+      payload.threshold_pct = Number(f.threshold_pct.value || 80);
+    } else if (type === "min_balance") {
+      if (!f.account_id.value) { toast("Escolha a conta da regra.", true); return; }
+      payload.scope_type = "account";
+      payload.scope_id = Number(f.account_id.value);
+      payload.min_balance_cents = moneyOrZero(f.min_balance.value);
+    }
+    try {
+      await api("/api/alerts", { method: "POST", body: JSON.stringify(payload) });
+      toast("Regra de alerta criada!");
+      navigate();
+    } catch (err) { toast(err.message, true); }
+  });
+  app.querySelectorAll("tr[data-rule-id]").forEach((tr) => {
+    tr.querySelector('[data-action="delete-rule"]')?.addEventListener("click", async () => {
+      if (!confirmAction("Excluir esta regra de alerta?")) return;
+      try {
+        await api(`/api/alerts/${tr.dataset.ruleId}`, { method: "DELETE" });
+        navigate();
+      } catch (err) { toast(err.message, true); }
+    });
   });
 
   if (params.get("secao") === "orcamento") {

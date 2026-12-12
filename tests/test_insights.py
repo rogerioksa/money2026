@@ -217,3 +217,47 @@ def test_budget_overrun_is_not_also_near_limit(tmp_path):
     suggestions = dashboard_insights(repo, 2026, 5)["suggestions"]
     assert not [s for s in suggestions if "perto do limite" in s["title"]]
     assert any("acima do planejado" in s["detail"] for s in suggestions)
+
+
+def test_alert_rule_percent_budget(tmp_path):
+    from money99.domain.alerts import AlertRule
+
+    repo = _budget_repo(tmp_path, 9500)  # 95% do mensal de 10000
+    cats = {c.name: c for c in repo.list_categories()}
+    repo.add_alert_rule(AlertRule(
+        type="percent_budget", scope_type="category",
+        scope_id=cats["ALIMENTAÇÃO"].id, threshold_pct=90,
+    ))
+    repo.session.commit()
+    suggestions = dashboard_insights(repo, 2026, 5)["suggestions"]
+    mine = [s for s in suggestions if s["title"].startswith("Alerta:")]
+    assert mine
+    assert "95%" in mine[0]["title"]
+
+
+def test_alert_rule_min_balance(tmp_path):
+    from money99.domain.alerts import AlertRule
+
+    repo = setup_repo(tmp_path)
+    account = repo.add_account(Account(name="BANCO", type="bank", initial_balance=0))
+    add_txn(repo, account.id, -1000, None, "2026-05-10")
+    repo.add_alert_rule(AlertRule(
+        type="min_balance", scope_type="account", scope_id=account.id,
+        min_balance_cents=0,
+    ))
+    repo.session.commit()
+    suggestions = dashboard_insights(repo, 2026, 5)["suggestions"]
+    assert any("abaixo do mínimo" in s["title"] and "BANCO" in s["title"] for s in suggestions)
+
+
+def test_alert_rule_duplicate_charge(tmp_path):
+    from money99.domain.alerts import AlertRule
+
+    repo = setup_repo(tmp_path)
+    account = repo.add_account(Account(name="BANCO", type="bank", initial_balance=0))
+    add_txn(repo, account.id, -5000, None, "2026-05-10")
+    add_txn(repo, account.id, -5000, None, "2026-05-11")
+    repo.add_alert_rule(AlertRule(type="duplicate_charge"))
+    repo.session.commit()
+    suggestions = dashboard_insights(repo, 2026, 5)["suggestions"]
+    assert any("duplicadas" in s["title"] for s in suggestions)

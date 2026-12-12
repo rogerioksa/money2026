@@ -19,16 +19,28 @@ def monthly_share(annual: int, month: int) -> int:
 
 
 def actual_by_category(repo: Repository, year: int, month: int) -> dict[int, int]:
+    """Gasto por categoria no mês, com roll-up: o valor de uma subcategoria
+    soma também no total de cada categoria pai."""
     start, end = _month_range(year, month)
+    parents = {cat.id: cat.parent_id for cat in repo.list_categories()}
     totals: dict[int, int] = {}
+
+    def add(category_id: int, amount: int) -> None:
+        seen: set[int] = set()
+        current: int | None = category_id
+        while current is not None and current not in seen:
+            seen.add(current)
+            totals[current] = totals.get(current, 0) + amount
+            current = parents.get(current)
+
     for txn in repo.list_transactions(start=start, end=end):
         if txn.transfer_account_id is not None:
             continue
         if txn.splits:
             for split in txn.splits:
-                totals[split.category_id] = totals.get(split.category_id, 0) + abs(split.amount)
+                add(split.category_id, abs(split.amount))
         elif txn.category_id is not None:
-            totals[txn.category_id] = totals.get(txn.category_id, 0) + abs(txn.amount)
+            add(txn.category_id, abs(txn.amount))
     return totals
 
 
@@ -40,15 +52,21 @@ def annual_actual_by_category(repo: Repository, year: int) -> dict[int, int]:
     return totals
 
 
-def budget_report(repo: Repository, year: int, month: int) -> list[dict]:
+def budget_report(repo: Repository, year: int, month: int, kind: str = "expense") -> list[dict]:
+    """Planejado × realizado do mês.
+
+    O planejado mensal registrado (`budgets.planned`) tem prioridade; sem
+    ele, vale a cota mensal do anual (anual/12). `kind` escolhe expense|income.
+    """
     annual_planned = {row.category_id: row.annual_planned for row in repo.list_annual_budget(year)}
+    monthly_planned = {row.category_id: row.planned for row in repo.list_budget(year, month)}
     actual = actual_by_category(repo, year, month)
     result = []
-    for cat in repo.list_categories(kind="expense"):
+    for cat in repo.list_categories(kind=kind):
         ap = annual_planned.get(cat.id, 0)
-        p = monthly_share(ap, month)
+        p = monthly_planned.get(cat.id, monthly_share(ap, month))
         a = actual.get(cat.id, 0)
-        if ap == 0 and a == 0:
+        if ap == 0 and p == 0 and a == 0:
             continue
         result.append({
             "category_id": cat.id,
@@ -62,11 +80,11 @@ def budget_report(repo: Repository, year: int, month: int) -> list[dict]:
     return result
 
 
-def annual_budget_report(repo: Repository, year: int) -> list[dict]:
+def annual_budget_report(repo: Repository, year: int, kind: str = "expense") -> list[dict]:
     annual_planned = {row.category_id: row.annual_planned for row in repo.list_annual_budget(year)}
     actual = annual_actual_by_category(repo, year)
     result = []
-    for cat in repo.list_categories(kind="expense"):
+    for cat in repo.list_categories(kind=kind):
         ap = annual_planned.get(cat.id, 0)
         a = actual.get(cat.id, 0)
         if ap == 0 and a == 0:

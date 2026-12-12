@@ -360,3 +360,26 @@ def test_purpose_is_scoped_by_profile(client):
     client.put("/api/auth/profile", json={"profile_id": personal["id"]})
     assert client.get("/api/purpose").get_json()["cycle"]["text"] == "PESSOAL"
 
+
+def test_category_subcategory_parent_validation(client):
+    cats = client.get("/api/categories").get_json()
+    food = next(c for c in cats if c["name"] == "ALIMENTAÇÃO")
+    salary = next(c for c in cats if c["name"] == "SALÁRIO")
+
+    created = client.post("/api/categories", json={
+        "name": "Restaurante", "kind": "expense", "parent_id": food["id"],
+    })
+    assert created.status_code == 201
+    assert created.get_json()["parent_id"] == food["id"]
+
+    # Pai de outro tipo (receita x despesa) é recusado.
+    bad_kind = client.post("/api/categories", json={
+        "name": "Errada", "kind": "expense", "parent_id": salary["id"],
+    })
+    assert bad_kind.status_code == 400
+
+    missing = client.post("/api/categories", json={
+        "name": "Órfã", "kind": "expense", "parent_id": 99999,
+    })
+    assert missing.status_code == 404
+

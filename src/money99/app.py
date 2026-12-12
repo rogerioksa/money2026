@@ -60,6 +60,23 @@ def create_app(database_path: str | None = None) -> Flask:
 
     register_blueprints(app)
 
+    # Materializa recorrências agendadas devidas (Bills & Deposits) de todos
+    # os perfis; falha aqui nunca impede a abertura do app.
+    try:
+        from money99.db.repository import Repository as _Repo
+        from money99.services.schedules import materialize_due
+
+        _session = make_session(engine)
+        try:
+            materialize_due(_Repo(_session, None))
+            _session.commit()
+        except Exception:
+            _session.rollback()
+        finally:
+            _session.close()
+    except Exception:
+        pass
+
     @app.before_request
     def _require_login():
         path = request.path

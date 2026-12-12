@@ -13,6 +13,7 @@ from datetime import date, timedelta
 from money99.db.repository import Repository
 from money99.domain.money import format_brl
 from money99.services.budget import budget_alerts, budget_report
+from money99.services.reconcile import suggest_matches
 from money99.services.reports import (
     cash_flow_forecast,
     dashboard,
@@ -332,6 +333,85 @@ def _build_suggestions(
             "#/extrato",
             "Conciliar extrato",
         ))
+
+    # Regras configuráveis do usuário (Advisor): avaliadas após as fixas.
+    try:
+        rules = repo.list_alert_rules(active_only=True)
+    except Exception:
+        rules = []
+    budget_by_category: dict[int, dict] = {}
+    for rule in rules:
+        if rule.type == "percent_budget" and rule.scope_type == "category" and rule.scope_id:
+            if not budget_by_category:
+                budget_by_category = {
+                    row["category_id"]: row for row in budget_report(repo, year, month)
+                }
+            row = budget_by_category.get(rule.scope_id)
+            if not row or row["planned"] <= 0:
+                continue
+            pct = row["actual"] * 100 // row["planned"]
+            if pct >= rule.threshold_pct:
+                suggestions.append(_suggestion(
+                    "danger" if row["actual"] > row["planned"] else "warning",
+                    f"Alerta: {row['category']} em {pct}% do orçamento",
+                    f"Limiar configurado de {rule.threshold_pct}% do planejado do mês "
+                    f"({format_brl(row['actual'], with_symbol=True)} de "
+                    f"{format_brl(row['planned'], with_symbol=True)}).",
+                    "#/relatorios?secao=orcamento",
+                    "Revisar orçamento",
+                ))
+        elif rule.type == "min_balance" and rule.scope_type == "account" and rule.scope_id:
+            try:
+                account = repo.get_account(rule.scope_id)
+                balance = repo.account_balances(rule.scope_id)["balance"]
+            except LookupError:
+                continue
+            if balance < rule.min_balance_cents:
+                suggestions.append(_suggestion(
+                    "danger" if balance < 0 else "warning",
+                    f"Saldo abaixo do mínimo: {account.name}",
+                    f"Saldo atual {format_brl(balance, with_symbol=True)} abaixo do "
+                    f"mínimo configurado de "
+                    f"{format_brl(rule.min_balance_cents, with_symbol=True)}.",
+                    "#/contas",
+                    "Revisar contas",
+                ))
+        elif rule.type == "overdue_titles":
+            already = any("vencido" in s["title"].lower() for s in suggestions)
+            if titles["overdue_count"] > 0 and not already:
+                suggestions.append(_suggestion(
+                    "danger",
+                    f"{titles['overdue_count']} título(s) vencido(s)",
+                    f"{format_brl(titles['overdue_amount'], with_symbol=True)} em atraso "
+                    "(regra de alerta configurada).",
+                    "#/extrato?secao=titulos",
+                    "Ver títulos vencidos",
+                ))
+        elif rule.type == "duplicate_charge":
+            if rule.scope_type == "account" and rule.scope_id:
+                account_ids = [rule.scope_id]
+            else:
+                account_ids = [a.id for a in repo.list_accounts()]
+            group_count = 0
+            for account_id in account_ids:
+                try:
+                    group_count += len(suggest_matches(repo, account_id))
+                except Exception:
+                    continue
+            if group_count > 0:
+                href = (
+                    f"#/extrato?conta={rule.scope_id}"
+                    if rule.scope_type == "account" and rule.scope_id
+                    else "#/extrato"
+                )
+                suggestions.append(_suggestion(
+                    "warning",
+                    "Possíveis cobranças duplicadas",
+                    f"{group_count} grupo(s) com mesmo valor e datas próximas "
+                    "aguardando revisão na conciliação (regra configurada).",
+                    href,
+                    "Revisar no extrato",
+                ))
 
     return suggestions[:_MAX_SUGGESTIONS]
 

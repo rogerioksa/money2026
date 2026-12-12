@@ -26,7 +26,12 @@ def spending_by_category(
     for cat in repo.list_categories(kind=kind):
         total = totals.get(cat.id, 0)
         if total:
-            result.append({"category_id": cat.id, "category": cat.name, "total": total})
+            result.append({
+                "category_id": cat.id,
+                "category": cat.name,
+                "parent_id": cat.parent_id,
+                "total": total,
+            })
     result.sort(key=lambda r: r["total"], reverse=True)
     return result
 
@@ -81,13 +86,16 @@ def _add_months(year: int, month: int, delta: int) -> tuple[int, int]:
 def cash_flow_forecast(repo: Repository, months: int = 12) -> list[dict]:
     """Projeção de fluxo de caixa para os próximos `months` meses.
 
-    Soma as transações datadas do mês e o saldo em aberto dos títulos
-    (a pagar/a receber) com vencimento no mês, pelo valor que falta pagar.
+    Soma as transações datadas do mês, o saldo em aberto dos títulos
+    (a pagar/a receber) com vencimento no mês e as ocorrências futuras
+    das transações recorrentes agendadas ainda não materializadas.
     """
     if months < 1:
         months = 1
     if months > 24:
         months = 24
+    from money99.services.schedules import forecast_amounts_by_month
+
     today = date.today()
     start_year, start_month = today.year, today.month
     first_day = date(start_year, start_month, 1)
@@ -108,6 +116,15 @@ def cash_flow_forecast(repo: Repository, months: int = 12) -> list[dict]:
             bucket["inflow"] += remaining
         else:
             bucket["outflow"] += remaining
+
+    horizon_end_y, horizon_end_m = _add_months(start_year, start_month, months - 1)
+    horizon_end = (
+        f"{horizon_end_y:04d}-{horizon_end_m:02d}-"
+        f"{calendar.monthrange(horizon_end_y, horizon_end_m)[1]:02d}"
+    )
+    scheduled_by_month = forecast_amounts_by_month(
+        repo, first_day.isoformat(), horizon_end
+    )
 
     result = []
     cumulative = 0
@@ -130,6 +147,11 @@ def cash_flow_forecast(repo: Repository, months: int = 12) -> list[dict]:
         titles_outflow = titles_bucket["outflow"]
         inflow += titles_inflow
         outflow += titles_outflow
+        scheduled_bucket = scheduled_by_month.get(key, {"inflow": 0, "outflow": 0})
+        scheduled_inflow = scheduled_bucket["inflow"]
+        scheduled_outflow = scheduled_bucket["outflow"]
+        inflow += scheduled_inflow
+        outflow += scheduled_outflow
         net = inflow - outflow
         cumulative += net
         result.append({
@@ -138,6 +160,8 @@ def cash_flow_forecast(repo: Repository, months: int = 12) -> list[dict]:
             "outflow": outflow,
             "titles_inflow": titles_inflow,
             "titles_outflow": titles_outflow,
+            "scheduled_inflow": scheduled_inflow,
+            "scheduled_outflow": scheduled_outflow,
             "net": net,
             "projected_balance": starting_balance + cumulative,
         })
@@ -221,14 +245,24 @@ def income_statement(repo: Repository, start: str, end: str) -> dict:
     for cat in repo.list_categories(kind="income"):
         total = revenues.get(cat.id, 0)
         if total:
-            revenue_rows.append({"category_id": cat.id, "category": cat.name, "total": total})
+            revenue_rows.append({
+                "category_id": cat.id,
+                "category": cat.name,
+                "parent_id": cat.parent_id,
+                "total": total,
+            })
     revenue_rows.sort(key=lambda r: r["total"], reverse=True)
 
     expense_rows = []
     for cat in repo.list_categories(kind="expense"):
         total = expenses.get(cat.id, 0)
         if total:
-            expense_rows.append({"category_id": cat.id, "category": cat.name, "total": total})
+            expense_rows.append({
+                "category_id": cat.id,
+                "category": cat.name,
+                "parent_id": cat.parent_id,
+                "total": total,
+            })
     expense_rows.sort(key=lambda r: r["total"], reverse=True)
 
     return {

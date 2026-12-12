@@ -20,7 +20,8 @@ do schema em `PRAGMA user_version`.
   do empréstimo.
 - **categories** — `id, profile_id, name, kind (income|expense), parent_id`.
 - **transactions** — `id, profile_id, date (ISO), description, account_id, amount
-  (centavos), category_id, transfer_account_id, notes, reconciled, doc_issued,
+  (centavos), category_id, transfer_account_id, notes, reconciled,
+  reconciled_at, reconcile_session_id, doc_issued,
   cost_center_id, title_id`.
   `doc_issued` (MEI) indica venda com documento fiscal (PJ). `title_id` aponta
   para o título (CAR/CAP) baixado por esta transação na conciliação; `NULL` quando
@@ -67,6 +68,16 @@ do schema em `PRAGMA user_version`.
   (buy|sell|dividend|jcp|split), qty` (`Decimal` em texto), `unit_price` e
   `amount` (centavos), `external_id`, `notes`; índice único parcial por
   `(profile_id, external_id)` quando `external_id <> ''` (idempotência).
+- **reconcile_sessions** — `id, profile_id, account_id, statement_date,
+  statement_balance` (centavos), `status (open|closed), created_at, closed_at`.
+  Transações conciliadas na sessão guardam `reconcile_session_id` +
+  `reconciled_at`; sessão fechada trava edição/exclusão/desconciliação.
+- **scheduled_transactions** — `id, profile_id, account_id, category_id,
+  cost_center_id, description, amount` (centavos assinados), `frequency,
+  next_date, anchor_date, end_date, total_count, generated_count,
+  generate_as (transaction|title), active`.
+- **alert_rules** — `id, profile_id, type, scope_type (global|category|account),
+  scope_id, threshold_pct, min_balance_cents, active`.
 - **users** — `id, username (único), password_hash, salt`. Senha nunca em claro
   (PBKDF2-SHA256, `services/auth.py`).
 - **purpose_cycles** — `id, profile_id, text, reason, start_date (ISO),

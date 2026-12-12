@@ -349,6 +349,28 @@ Séries BCB-SGS (432 CDI diária, 433 IPCA mensal) são cacheadas em
 `data/bcb_cache/`. Renda fixa: prefixado `(1+taxa)^(dias/365)`, CDI por
 `% do CDI` sobre a taxa diária e IPCA+ acumulando o IPCA mensal + spread.
 
+## Conciliação formal, agendados e alertas — `/api/reconcile`, `/api/scheduled`, `/api/alerts`
+
+| Método | Rota | Descrição |
+|---|---|---|
+| GET | `/api/reconcile/sessions?account_id` | Sessões com `statement_balance`, conciliado até a data, pendentes e diferença vs. extrato. |
+| POST | `/api/reconcile/sessions` | Abre sessão `{account_id, statement_date, statement_balance}` (uma aberta por conta). |
+| POST | `/api/reconcile/sessions/<id>/reconcile` | Concilia até a data do extrato (todos, ou `transaction_ids` informados) marcando sessão/carimbo. |
+| POST | `/api/reconcile/sessions/<id>/close` | Fecha (exige zero pendentes até a data); transações da sessão ficam travadas. |
+| POST | `/api/reconcile/sessions/<id>/reopen` | Reabre sessão fechada, destravando as transações. |
+| GET/POST | `/api/scheduled` | Lista/cria recorrência `{account_id, amount (assinado), next_date, frequency, generate_as, total_count?, end_date?, category_id?}`. |
+| PUT/DELETE | `/api/scheduled/<id>` | Atualiza (ex.: pausar com `active:false`) / exclui (lançamentos já gerados são mantidos). |
+| POST | `/api/scheduled/run` | Materializa as ocorrências devidas agora (também roda na abertura do app). |
+| GET/POST | `/api/alerts` | Lista/cria regra de alerta configurável (`percent_budget`, `min_balance`, `overdue_titles`, `duplicate_charge`). |
+| PUT/DELETE | `/api/alerts/<id>` | Atualiza / exclui regra. |
+
+Transação em sessão **fechada** não pode ser editada, excluída nem
+desconciliada (400). `GET /api/budgets` aceita `kind=income|expense`;
+`PUT /api/budgets` aceita `planned` (mensal real, com `month`) e/ou
+`annual_planned` (sem mensal, vale a cota anual/12). Categorias aceitam
+`parent_id` (pai precisa existir, ser do mesmo perfil e do mesmo `kind`);
+o gasto de subcategoria soma no total do pai no orçamento.
+
 ## Importação — `/api/import`
 
 | Método | Rota | Descrição |

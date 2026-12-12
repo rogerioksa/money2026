@@ -50,7 +50,7 @@ sem API/UI.
 Critério de aceite: fatura→título→baixa sem duplicar lançamento (reusa
 `services/titles.py`); testes de migração legada dos campos novos.
 
-## Fase 2 — Personal estrutural
+## Fase 2 — Personal estrutural (concluída)
 
 | # | Entrega | Detalhes |
 |---|---|---|

@@ -70,6 +70,10 @@ class TransactionRow(Base):
     )
     notes: Mapped[str] = mapped_column(Text, default="")
     reconciled: Mapped[bool] = mapped_column(Boolean, default=False)
+    reconciled_at: Mapped[str] = mapped_column(String(19), default="", server_default="")
+    reconcile_session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("reconcile_sessions.id"), nullable=True
+    )
     doc_issued: Mapped[bool] = mapped_column(Boolean, default=False)  # MEI: NF emitida
     cost_center_id: Mapped[int | None] = mapped_column(ForeignKey("cost_centers.id"), nullable=True)
     title_id: Mapped[int | None] = mapped_column(ForeignKey("titles.id"), nullable=True)
@@ -270,6 +274,54 @@ class InvestmentEventRow(Base):
     amount: Mapped[int] = mapped_column(Integer, default=0)  # centavos (dividendos/JCP)
     external_id: Mapped[str] = mapped_column(String(120), default="")
     notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class ReconcileSessionRow(Base):
+    __tablename__ = "reconcile_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    statement_date: Mapped[str] = mapped_column(String(10), default="")
+    statement_balance: Mapped[int] = mapped_column(Integer, default=0)  # centavos
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open|closed
+    created_at: Mapped[str] = mapped_column(String(19), default="")
+    closed_at: Mapped[str] = mapped_column(String(19), default="")
+
+
+class ScheduledTransactionRow(Base):
+    __tablename__ = "scheduled_transactions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("categories.id"), nullable=True)
+    cost_center_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cost_centers.id"), nullable=True
+    )
+    description: Mapped[str] = mapped_column(String(240), default="")
+    amount: Mapped[int] = mapped_column(Integer, default=0)  # centavos assinados
+    frequency: Mapped[str] = mapped_column(String(12), default="monthly")
+    next_date: Mapped[str] = mapped_column(String(10), default="")
+    anchor_date: Mapped[str] = mapped_column(String(10), default="")
+    end_date: Mapped[str] = mapped_column(String(10), default="")
+    total_count: Mapped[int] = mapped_column(Integer, default=0)
+    generated_count: Mapped[int] = mapped_column(Integer, default=0)
+    generate_as: Mapped[str] = mapped_column(String(12), default="transaction")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AlertRuleRow(Base):
+    __tablename__ = "alert_rules"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(ForeignKey("profiles.id"), nullable=True)
+    type: Mapped[str] = mapped_column(String(20), default="percent_budget")
+    scope_type: Mapped[str] = mapped_column(String(12), default="global")
+    scope_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    threshold_pct: Mapped[int] = mapped_column(Integer, default=80)
+    min_balance_cents: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class CostCenterRow(Base):

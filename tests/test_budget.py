@@ -105,3 +105,79 @@ def test_budget_api_validation(client):
     assert client.put("/api/budgets", json={
         "year": 2026, "category_id": 1, "annual_planned": -5,
     }).status_code == 400
+
+
+def test_budget_monthly_planned_overrides_annual_share(tmp_path):
+    session = setup_db(tmp_path)
+    repo = Repository(session)
+    account = repo.add_account(Account(name="BANCO", type="bank"))
+    food = {c.name: c for c in repo.list_categories(kind="expense")}["ALIMENTAÇÃO"]
+    repo.set_annual_budget(2026, food.id, 120000)  # cota mensal seria 10000
+    repo.set_budget(2026, 5, food.id, 5000)  # mensal real tem prioridade
+    repo.add_transaction(Transaction(
+        date="2026-05-10", account_id=account.id, amount=-4500, category_id=food.id,
+    ))
+    session.commit()
+
+    row = next(r for r in budget_report(repo, 2026, 5) if r["category_id"] == food.id)
+    assert row["planned"] == 5000
+    assert row["actual"] == 4500
+    assert row["remaining"] == 500
+
+
+def test_budget_income_report(tmp_path):
+    session = setup_db(tmp_path)
+    repo = Repository(session)
+    account = repo.add_account(Account(name="BANCO", type="bank"))
+    salary = {c.name: c for c in repo.list_categories(kind="income")}["SALÁRIO"]
+    repo.set_annual_budget(2026, salary.id, 1200000)
+    repo.add_transaction(Transaction(
+        date="2026-05-05", account_id=account.id, amount=90000, category_id=salary.id,
+    ))
+    session.commit()
+
+    row = next(
+        r for r in budget_report(repo, 2026, 5, kind="income")
+        if r["category_id"] == salary.id
+    )
+    assert row["planned"] == 100000
+    assert row["actual"] == 90000
+
+
+def test_budget_subcategory_rolls_up_to_parent(tmp_path):
+    session = setup_db(tmp_path)
+    repo = Repository(session)
+    account = repo.add_account(Account(name="BANCO", type="bank"))
+    food = {c.name: c for c in repo.list_categories(kind="expense")}["ALIMENTAÇÃO"]
+    sub = repo.add_category("RESTAURANTE", "expense", parent_id=food.id)
+    repo.set_annual_budget(2026, food.id, 120000)
+    repo.add_transaction(Transaction(
+        date="2026-05-10", account_id=account.id, amount=-3000, category_id=sub.id,
+    ))
+    repo.add_transaction(Transaction(
+        date="2026-05-11", account_id=account.id, amount=-5000, category_id=food.id,
+    ))
+    session.commit()
+
+    report = {r["category_id"]: r for r in budget_report(repo, 2026, 5)}
+    assert report[food.id]["actual"] == 8000  # 5000 direto + 3000 da subcategoria
+    assert report[sub.id]["actual"] == 3000
+
+
+def test_budget_api_monthly_and_income(client):
+    cats = client.get("/api/categories").get_json()
+    food = next(c for c in cats if c["name"] == "ALIMENTAÇÃO")
+    salary = next(c for c in cats if c["name"] == "SALÁRIO")
+
+    res = client.put("/api/budgets", json={
+        "year": 2026, "month": 5, "category_id": food["id"], "planned": 5000,
+    })
+    assert res.status_code == 200
+    assert res.get_json()["planned"] == 5000
+
+    client.put("/api/budgets", json={
+        "year": 2026, "category_id": salary["id"], "annual_planned": 1200000,
+    })
+    monthly_income = client.get("/api/budgets?year=2026&month=5&kind=income").get_json()
+    row = next(r for r in monthly_income if r["category_id"] == salary["id"])
+    assert row["planned"] == 100000

@@ -31,6 +31,8 @@ class Transaction:
     splits: list[Split] = field(default_factory=list)
     notes: str = ""
     reconciled: bool = False
+    reconciled_at: str = ""  # carimbo da marcação (AAAA-MM-DD HH:MM:SS)
+    reconcile_session_id: int | None = None  # sessão formal que a conciliou
     doc_issued: bool = False  # MEI: venda com documento fiscal (PJ)
     title_id: int | None = None  # título (CAR/CAP) baixado por esta transação
     id: int | None = field(default=None, compare=False)

@@ -27,6 +27,8 @@ def _serialize(txn: Transaction) -> dict:
     "cost_center_id": txn.cost_center_id,
         "notes": txn.notes,
         "reconciled": txn.reconciled,
+        "reconciled_at": txn.reconciled_at,
+        "reconcile_session_id": txn.reconcile_session_id,
         "doc_issued": txn.doc_issued,
         "title_id": txn.title_id,
     }
@@ -140,6 +142,9 @@ def delete_transaction(txn_id: int):
     except LookupError as exc:
         repo.session.rollback()
         return error(str(exc), 404)
+    except (ValueError, TypeError) as exc:
+        repo.session.rollback()
+        return error(str(exc))
     return jsonify({"ok": True})
 
 
@@ -172,6 +177,9 @@ def unsettle_transaction(txn_id: int):
     except LookupError as exc:
         repo.session.rollback()
         return error(str(exc), 404)
+    except (ValueError, TypeError) as exc:
+        repo.session.rollback()
+        return error(str(exc))
     return jsonify({"ok": True, "title_id": title.id if title else None})
 
 
@@ -183,4 +191,7 @@ def reconcile_transaction(txn_id: int):
         repo.set_reconciled(txn_id, bool(payload.get("reconciled", True)))
     except LookupError as exc:
         return error(str(exc), 404)
+    except (ValueError, TypeError) as exc:
+        repo.session.rollback()
+        return error(str(exc))
     return jsonify({"ok": True})

@@ -566,3 +566,32 @@ def test_migration_creates_investment_tables(tmp_path):
             assert exists is not None, table
         row = conn.execute(text("SELECT name FROM accounts")).fetchone()
         assert row == ("BANCO",)
+
+
+def test_migration_adds_reconcile_columns_and_tables(tmp_path):
+    """Banco pré-Fase 2: colunas de conciliação + tabelas novas sem perder dados."""
+    engine = connect(tmp_path / "legacy_phase2.sqlite")
+    with engine.begin() as conn:
+        conn.execute(text(
+            "CREATE TABLE transactions ("
+            "id INTEGER PRIMARY KEY, profile_id INTEGER,"
+            "date VARCHAR(10), description VARCHAR(240),"
+            "account_id INTEGER, amount INTEGER, reconciled BOOLEAN)"
+        ))
+        conn.execute(text(
+            "INSERT INTO transactions (profile_id, date, description, account_id,"
+            " amount, reconciled) VALUES (NULL, '2026-01-15', 'ANTIGA', NULL, -999, 1)"
+        ))
+    init_db(engine)
+    with engine.connect() as conn:
+        cols = {r[1] for r in conn.execute(text("PRAGMA table_info(transactions)"))}
+        assert {"reconciled_at", "reconcile_session_id"} <= cols
+        row = conn.execute(text(
+            "SELECT description, reconciled_at, reconcile_session_id FROM transactions"
+        )).fetchone()
+        assert row == ("ANTIGA", "", None)
+        for table in ("reconcile_sessions", "scheduled_transactions", "alert_rules"):
+            exists = conn.execute(text(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=:t"
+            ), {"t": table}).fetchone()
+            assert exists is not None, table

@@ -8,6 +8,7 @@ from flask import Flask
 def register_blueprints(app: Flask) -> None:
     from money99.api import (
         accounts_bp,
+        alerts_bp,
         auth_bp,
         budgets_bp,
         card_bp,
@@ -26,6 +27,7 @@ def register_blueprints(app: Flask) -> None:
         purpose_bp,
         reconcile_bp,
         reports_bp,
+        schedules_bp,
         time_entries_bp,
         titles_bp,
         transactions_bp,
@@ -53,3 +55,5 @@ def register_blueprints(app: Flask) -> None:
     app.register_blueprint(card_bp.bp)
     app.register_blueprint(debt_bp.bp)
     app.register_blueprint(investments_bp.bp)
+    app.register_blueprint(schedules_bp.bp)
+    app.register_blueprint(alerts_bp.bp)

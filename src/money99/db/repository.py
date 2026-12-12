@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from money99.db.models import (
     AccountRow,
+    AlertRuleRow,
     AnnualBudgetRow,
     BudgetRow,
     CardInvoiceRow,
@@ -28,6 +29,8 @@ from money99.db.models import (
     ProfileRow,
     PurposeCheckinRow,
     PurposeCycleRow,
+    ReconcileSessionRow,
+    ScheduledTransactionRow,
     SplitRow,
     TimeEntryRow,
     TitleRow,
@@ -35,6 +38,7 @@ from money99.db.models import (
     UserRow,
 )
 from money99.domain.account import Account, AccountType
+from money99.domain.alerts import AlertRule
 from money99.domain.business import (
     CardInvoice,
     CatalogItem,
@@ -48,6 +52,8 @@ from money99.domain.favorecido import Favorecido
 from money99.domain.investments import InvestmentAsset, InvestmentEvent
 from money99.domain.profile import Profile, ProfileKind
 from money99.domain.purpose import PurposeCheckin, PurposeCycle
+from money99.domain.reconcile import ReconcileSession
+from money99.domain.scheduled import ScheduledTransaction
 from money99.domain.title import Title
 from money99.domain.transaction import Split, Transaction
 
@@ -67,6 +73,9 @@ _SCOPED_TABLES = (
     CardInvoiceRow,
     InvestmentAssetRow,
     InvestmentEventRow,
+    ReconcileSessionRow,
+    ScheduledTransactionRow,
+    AlertRuleRow,
 )
 
 
@@ -89,6 +98,10 @@ def _most_common(values):
     if not counts:
         return None
     return max(counts, key=lambda key: counts[key])
+
+
+def _now_stamp() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _norm_text(value, *, default: str = "") -> str:
@@ -166,7 +179,8 @@ class Repository:
         for model in (AccountRow, TransactionRow, TitleRow, FavorecidoRow,
                       CostCenterRow, BudgetRow, CategoryRow, AnnualBudgetRow,
                       CatalogItemRow, InvoiceRow, TimeEntryRow, CardInvoiceRow,
-                      InvestmentAssetRow, InvestmentEventRow):
+                      InvestmentAssetRow, InvestmentEventRow,
+                      ReconcileSessionRow, ScheduledTransactionRow, AlertRuleRow):
             used = self.session.scalar(
                 select(func.count()).select_from(model).where(
                     model.profile_id == profile_id
@@ -184,7 +198,8 @@ class Repository:
         for model in (BudgetRow, CategoryRow, CostCenterRow, FavorecidoRow,
                       TitleRow, AnnualBudgetRow, TransactionRow, AccountRow,
                       InvoiceRow, TimeEntryRow, CatalogItemRow,
-                      CardInvoiceRow, InvestmentEventRow, InvestmentAssetRow):
+                      CardInvoiceRow, InvestmentEventRow, InvestmentAssetRow,
+                      ReconcileSessionRow, ScheduledTransactionRow, AlertRuleRow):
             self.session.query(model).filter(model.profile_id == profile_id).delete()
         self.session.delete(row)
 
@@ -313,6 +328,10 @@ class Repository:
     def add_category(self, name: str, kind: str, parent_id: int | None = None) -> CategoryRow:
         if kind not in ("income", "expense"):
             raise ValueError(f"kind inválido: {kind!r}")
+        if parent_id is not None:
+            parent = self.get_category(parent_id)
+            if parent.kind != kind:
+                raise ValueError("a categoria pai deve ser do mesmo tipo (receita/despesa)")
         row = CategoryRow(
             profile_id=self.profile_id, name=_norm_text(name), kind=kind, parent_id=parent_id
         )
@@ -352,6 +371,8 @@ class Repository:
             transfer_account_id=txn.transfer_account_id,
             notes=_norm_text(txn.notes),
             reconciled=txn.reconciled,
+            reconciled_at=txn.reconciled_at or "",
+            reconcile_session_id=txn.reconcile_session_id,
             doc_issued=txn.doc_issued,
             cost_center_id=txn.cost_center_id,
             title_id=txn.title_id,
@@ -376,6 +397,8 @@ class Repository:
         row = self.session.get(TransactionRow, txn.id)
         if row is None:
             raise LookupError(f"transação {txn.id} não encontrada")
+        self._assert_not_locked(row)
+        was_reconciled = bool(row.reconciled)
         row.date = txn.date
         row.description = _norm_text(txn.description)
         row.account_id = txn.account_id
@@ -384,6 +407,11 @@ class Repository:
         row.transfer_account_id = txn.transfer_account_id
         row.notes = _norm_text(txn.notes)
         row.reconciled = txn.reconciled
+        if txn.reconciled and not was_reconciled:
+            row.reconciled_at = _now_stamp()
+        elif not txn.reconciled:
+            row.reconciled_at = ""
+            row.reconcile_session_id = None
         row.doc_issued = txn.doc_issued
         row.cost_center_id = txn.cost_center_id
         row.title_id = txn.title_id
@@ -402,6 +430,7 @@ class Repository:
         row = self.session.get(TransactionRow, txn_id)
         if row is None:
             raise LookupError(f"transação {txn_id} não encontrada")
+        self._assert_not_locked(row)
         self.session.delete(row)
 
     def get_transaction(self, txn_id: int) -> Transaction:
@@ -550,11 +579,31 @@ class Repository:
             stmt = stmt.where(TransactionRow.reconciled.is_(reconciled))
         return [self._to_transaction(row) for row in self.session.scalars(stmt)]
 
-    def set_reconciled(self, txn_id: int, reconciled: bool) -> None:
+    def _assert_not_locked(self, row: TransactionRow) -> None:
+        """Transação de sessão de conciliação fechada é imutável."""
+        session_id = getattr(row, "reconcile_session_id", None)
+        if session_id is None:
+            return
+        session_row = self.session.get(ReconcileSessionRow, session_id)
+        if session_row is not None and session_row.status == "closed":
+            raise ValueError(
+                "transação de conciliação fechada; reabra a sessão para alterar"
+            )
+
+    def set_reconciled(
+        self, txn_id: int, reconciled: bool, *, session_id: int | None = None
+    ) -> None:
         row = self.session.get(TransactionRow, txn_id)
         if row is None:
             raise LookupError(f"transação {txn_id} não encontrada")
+        self._assert_not_locked(row)
         row.reconciled = reconciled
+        if reconciled:
+            row.reconciled_at = _now_stamp()
+            row.reconcile_session_id = session_id
+        else:
+            row.reconciled_at = ""
+            row.reconcile_session_id = None
 
     def set_transaction_title(
         self,
@@ -567,9 +616,240 @@ class Repository:
         row = self.session.get(TransactionRow, txn_id)
         if row is None:
             raise LookupError(f"transação {txn_id} não encontrada")
+        self._assert_not_locked(row)
         row.title_id = title_id
         if reconciled is not None:
             row.reconciled = reconciled
+            if reconciled:
+                row.reconciled_at = _now_stamp()
+            else:
+                row.reconciled_at = ""
+                row.reconcile_session_id = None
+
+    # --- sessões de conciliação -------------------------------
+
+    def create_reconcile_session(self, session_obj: ReconcileSession) -> ReconcileSession:
+        self.get_account(session_obj.account_id)
+        stmt = select(ReconcileSessionRow).where(
+            ReconcileSessionRow.account_id == session_obj.account_id,
+            ReconcileSessionRow.status == "open",
+        )
+        stmt = self._scope(stmt, ReconcileSessionRow)
+        if self.session.scalar(stmt) is not None:
+            raise ValueError("já existe uma conciliação aberta para esta conta")
+        row = ReconcileSessionRow(
+            profile_id=self.profile_id,
+            account_id=session_obj.account_id,
+            statement_date=session_obj.statement_date,
+            statement_balance=session_obj.statement_balance,
+            status="open",
+            created_at=_now_stamp(),
+            closed_at="",
+        )
+        self.session.add(row)
+        self.session.flush()
+        return self._to_reconcile_session(row)
+
+    def get_reconcile_session(self, session_id: int) -> ReconcileSession:
+        row = self.session.get(ReconcileSessionRow, session_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"conciliação {session_id} não encontrada")
+        return self._to_reconcile_session(row)
+
+    def list_reconcile_sessions(
+        self, *, account_id: int | None = None
+    ) -> list[ReconcileSession]:
+        stmt = (
+            select(ReconcileSessionRow)
+            .order_by(ReconcileSessionRow.statement_date.desc(), ReconcileSessionRow.id.desc())
+        )
+        stmt = self._scope(stmt, ReconcileSessionRow)
+        if account_id is not None:
+            stmt = stmt.where(ReconcileSessionRow.account_id == account_id)
+        return [self._to_reconcile_session(row) for row in self.session.scalars(stmt)]
+
+    def set_reconcile_session_status(self, session_id: int, status: str) -> ReconcileSession:
+        row = self.session.get(ReconcileSessionRow, session_id)
+        if row is None:
+            raise LookupError(f"conciliação {session_id} não encontrada")
+        row.status = status
+        row.closed_at = _now_stamp() if status == "closed" else ""
+        self.session.flush()
+        return self._to_reconcile_session(row)
+
+    def _to_reconcile_session(self, row: ReconcileSessionRow) -> ReconcileSession:
+        return ReconcileSession(
+            id=row.id,
+            account_id=row.account_id,
+            statement_date=row.statement_date or "",
+            statement_balance=row.statement_balance or 0,
+            status=row.status or "open",
+            created_at=row.created_at or "",
+            closed_at=row.closed_at or "",
+        )
+
+    # --- transações agendadas ---------------------------------
+
+    def list_scheduled(self, *, active_only: bool = False) -> list[ScheduledTransaction]:
+        stmt = select(ScheduledTransactionRow).order_by(
+            ScheduledTransactionRow.next_date, ScheduledTransactionRow.id
+        )
+        stmt = self._scope(stmt, ScheduledTransactionRow)
+        if active_only:
+            stmt = stmt.where(ScheduledTransactionRow.active.is_(True))
+        return [self._to_scheduled(row) for row in self.session.scalars(stmt)]
+
+    def get_scheduled(self, scheduled_id: int) -> ScheduledTransaction:
+        row = self.session.get(ScheduledTransactionRow, scheduled_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"agendamento {scheduled_id} não encontrado")
+        return self._to_scheduled(row)
+
+    def add_scheduled(self, item: ScheduledTransaction) -> ScheduledTransaction:
+        self._check_scheduled_refs(item)
+        row = ScheduledTransactionRow(
+            profile_id=self.profile_id,
+            account_id=item.account_id,
+            category_id=item.category_id,
+            cost_center_id=item.cost_center_id,
+            description=_norm_text(item.description),
+            amount=item.amount,
+            frequency=item.frequency,
+            next_date=item.next_date,
+            anchor_date=item.anchor_date or item.next_date,
+            end_date=item.end_date or "",
+            total_count=item.total_count,
+            generated_count=item.generated_count,
+            generate_as=item.generate_as,
+            active=item.active,
+        )
+        self.session.add(row)
+        self.session.flush()
+        return self._to_scheduled(row)
+
+    def update_scheduled(self, item: ScheduledTransaction) -> ScheduledTransaction:
+        if item.id is None:
+            raise ValueError("agendamento sem id")
+        row = self.session.get(ScheduledTransactionRow, item.id)
+        if row is None:
+            raise LookupError(f"agendamento {item.id} não encontrado")
+        self._check_scheduled_refs(item)
+        row.account_id = item.account_id
+        row.category_id = item.category_id
+        row.cost_center_id = item.cost_center_id
+        row.description = _norm_text(item.description)
+        row.amount = item.amount
+        row.frequency = item.frequency
+        row.next_date = item.next_date
+        row.anchor_date = item.anchor_date or row.anchor_date or item.next_date
+        row.end_date = item.end_date or ""
+        row.total_count = item.total_count
+        row.generated_count = item.generated_count
+        row.generate_as = item.generate_as
+        row.active = item.active
+        self.session.flush()
+        return self._to_scheduled(row)
+
+    def delete_scheduled(self, scheduled_id: int) -> None:
+        row = self.session.get(ScheduledTransactionRow, scheduled_id)
+        if row is None:
+            raise LookupError(f"agendamento {scheduled_id} não encontrado")
+        self.session.delete(row)
+
+    def _check_scheduled_refs(self, item: ScheduledTransaction) -> None:
+        self.get_account(item.account_id)
+        if item.category_id is not None:
+            self.get_category(item.category_id)
+        if item.cost_center_id is not None:
+            self.get_cost_center(item.cost_center_id)
+
+    def _to_scheduled(self, row: ScheduledTransactionRow) -> ScheduledTransaction:
+        return ScheduledTransaction(
+            id=row.id,
+            account_id=row.account_id,
+            category_id=row.category_id,
+            cost_center_id=row.cost_center_id,
+            description=row.description or "",
+            amount=row.amount or 0,
+            frequency=row.frequency or "monthly",
+            next_date=row.next_date or "",
+            anchor_date=row.anchor_date or row.next_date or "",
+            end_date=row.end_date or "",
+            total_count=row.total_count or 0,
+            generated_count=row.generated_count or 0,
+            generate_as=row.generate_as or "transaction",
+            profile_id=row.profile_id,
+            active=bool(row.active),
+        )
+
+    # --- regras de alerta (Advisor) ----------------------------
+
+    def list_alert_rules(self, *, active_only: bool = False) -> list[AlertRule]:
+        stmt = select(AlertRuleRow).order_by(AlertRuleRow.id)
+        stmt = self._scope(stmt, AlertRuleRow)
+        if active_only:
+            stmt = stmt.where(AlertRuleRow.active.is_(True))
+        return [self._to_alert_rule(row) for row in self.session.scalars(stmt)]
+
+    def get_alert_rule(self, rule_id: int) -> AlertRule:
+        row = self.session.get(AlertRuleRow, rule_id)
+        if row is None or (self.profile_id is not None and row.profile_id != self.profile_id):
+            raise LookupError(f"regra de alerta {rule_id} não encontrada")
+        return self._to_alert_rule(row)
+
+    def add_alert_rule(self, rule: AlertRule) -> AlertRule:
+        self._check_alert_refs(rule)
+        row = AlertRuleRow(
+            profile_id=self.profile_id,
+            type=rule.type,
+            scope_type=rule.scope_type,
+            scope_id=rule.scope_id,
+            threshold_pct=rule.threshold_pct,
+            min_balance_cents=rule.min_balance_cents,
+            active=rule.active,
+        )
+        self.session.add(row)
+        self.session.flush()
+        return self._to_alert_rule(row)
+
+    def update_alert_rule(self, rule: AlertRule) -> AlertRule:
+        if rule.id is None:
+            raise ValueError("regra sem id")
+        row = self.session.get(AlertRuleRow, rule.id)
+        if row is None:
+            raise LookupError(f"regra de alerta {rule.id} não encontrada")
+        self._check_alert_refs(rule)
+        row.type = rule.type
+        row.scope_type = rule.scope_type
+        row.scope_id = rule.scope_id
+        row.threshold_pct = rule.threshold_pct
+        row.min_balance_cents = rule.min_balance_cents
+        row.active = rule.active
+        self.session.flush()
+        return self._to_alert_rule(row)
+
+    def delete_alert_rule(self, rule_id: int) -> None:
+        row = self.session.get(AlertRuleRow, rule_id)
+        if row is None:
+            raise LookupError(f"regra de alerta {rule_id} não encontrada")
+        self.session.delete(row)
+
+    def _check_alert_refs(self, rule: AlertRule) -> None:
+        if rule.scope_type == "category" and rule.scope_id is not None:
+            self.get_category(rule.scope_id)
+        if rule.scope_type == "account" and rule.scope_id is not None:
+            self.get_account(rule.scope_id)
+
+    def _to_alert_rule(self, row: AlertRuleRow) -> AlertRule:
+        return AlertRule(
+            id=row.id,
+            type=row.type or "percent_budget",
+            scope_type=row.scope_type or "global",
+            scope_id=row.scope_id,
+            threshold_pct=row.threshold_pct or 80,
+            min_balance_cents=row.min_balance_cents or 0,
+            active=bool(row.active),
+        )
 
     def _check_refs(self, txn: Transaction) -> None:
         self.get_account(txn.account_id)
@@ -1536,6 +1816,8 @@ class Repository:
         cost_center_id=row.cost_center_id,
             notes=row.notes,
             reconciled=row.reconciled,
+            reconciled_at=row.reconciled_at or "",
+            reconcile_session_id=row.reconcile_session_id,
             doc_issued=bool(row.doc_issued),
             title_id=row.title_id,
         )
