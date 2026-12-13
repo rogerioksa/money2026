@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "money2026",
+  "version": "1.1.0",
+  "identifier": "br.com.money2026.app",
+  "build": {
+    "frontendDist": "../ui",
+    "beforeBuildCommand": ""
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Money 2026",
+        "width": 1180,
+        "height": 800,
+        "minWidth": 360,
+        "minHeight": 600,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "active": true,
+      "dialog": false,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBQzRCMkMzNENGNDdERDIKUldUU2ZmUk13N0xFU21CVjlkenRDbEZobVFsbVBOS3pUS3JwaVp5N1RrSkUyOGk2Ny9SYXFjOWwK",
+      "endpoints": [
+        "https://github.com/rogerioksa/money2026/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": "all",
+    "category": "Finance",
+    "shortDescription": "Gerenciador financeiro pessoal e MEI",
+    "longDescription": "Money 2026 (Rust/Tauri): contas, extrato, titulos, conciliacao, cartoes, MEI e investimentos para desktop e mobile.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  }
+}

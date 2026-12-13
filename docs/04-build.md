@@ -4,7 +4,7 @@
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[dev,build]"   # dev: pytest, ruff · build: pyinstaller
+pip install -e ".[dev]"   # dev: pytest, ruff
 ```
 
 Dependências: `SQLAlchemy>=2.0`, `flask>=3.0`, `pywebview>=4.0`.
@@ -23,48 +23,58 @@ node --check "src\money99\web\static\js\spellcheck-worker.js"
 Testes web usam `monkeypatch.chdir(tmp_path)` + `create_app()` + `test_client()`
 (fixtures `app`/`client` em `conftest.py`), garantindo isolamento por teste.
 
-## Gerar o EXE
+## Executável (Rust/Tauri)
+
+O EXE antigo baseado em PyInstaller foi **removido** do projeto (spec,
+workflow de Release e updater automático apagados, inclusive a Release
+`latest` no GitHub). O executável atual é o app Rust/Tauri em `rust/` —
+comandos, paridade e builds mobile em `docs/07-rust-migration.md`:
 
 ```powershell
-money99-build
-# ou (manual):
-npm run build:css
-.\.venv\Scripts\pyinstaller.exe webview_pack.spec --noconfirm --clean
+cd rust
+cargo test -p money-core -p money-db
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build -p money-app
 ```
 
-- Entry: `src/money99/__main_webview__.py`; `pathex: src`; `datas` embutem
-  `web/templates` + `web/static` (inclui o corretor: `js/spellcheck*.js`,
-  `dict/pt_BR.aff|dic` e `vendor/hunspell/`).
-- Saída: `dist/Money2026.exe` (janela, sem console). O corretor acrescenta cerca
-  de 6 MB ao executável; se o build ficar sem os arquivos de `dict/`/`vendor/`,
-  confira `datas` no `webview_pack.spec`.
-- O spec grava `build/build_info.json` com o commit (via `git rev-parse HEAD`)
-  embutido nos dados — é ele que o updater compara com o GitHub.
+## Atualizações pelo GitHub (Tauri updater)
 
-## Atualização automática
+O app verifica novas versões no GitHub (`rogerioksa/money2026`) ao abrir
+(checagem silenciosa) e sob demanda em **Configurações → Atualizações**.
+O endpoint é o `latest.json` da última Release; os artefatos são assinados
+(minisign) e a chave pública fica em `plugins.updater.pubkey` no
+`tauri.conf.json`.
 
-Ao iniciar, o app verifica em background se o commit do GitHub
-(`rogerioksa/money2026`, branch `master`) é mais novo que o do build
-(`src/money99/services/updater.py` + `src/money99/version.py`):
+⚠️ **A chave privada nunca vai para o repositório**: fica em
+`%USERPROFILE%\.tauri\money2026.key` nesta máquina (gerada com
+`cargo tauri signer generate`). Guarde uma cópia segura — sem ela, nenhum
+pacote futuro poderá ser assinado e as atualizações param de funcionar.
+Se precisar gerar outra, atualize o `pubkey` no `tauri.conf.json`.
 
-- **EXE**: baixa o `Money2026.exe` da Release `latest` (confere o SHA-256
-  do asset quando disponível), agenda a troca para a saída do processo
-  (`.bat` substitui e reinicia) e a janela é fechada para aplicar.
-- **Fonte** (`python -m money99`): faz `git pull --ff-only` e reinicia.
-- Sem rede/commit indeterminado: segue silenciosamente na versão atual.
-  Desativar com `MONEY99_NO_UPDATE_CHECK=1`; repo alternativo com
-  `MONEY99_UPDATE_REPO=owner/repo`.
+Para publicar uma nova versão:
 
-O workflow `.github/workflows/release.yml` roda a cada push no `master`:
-compila, faz smoke e publica/atualiza a Release `latest` com o EXE.
-Enquanto não há Release publicada, o EXE apenas detecta o commit novo e
-segue na versão atual (status `available`).
+```powershell
+# 1) suba a versão em rust/Cargo.toml (workspace.version) e confira
+# 2) gere o instalador assinado (cria instalador + .sig + latest.json):
+$env:TAURI_SIGNING_PRIVATE_KEY = "$env:USERPROFILE\.tauri\money2026.key"
+# (chave sem senha; se tiver senha: $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "...")
+cd rust
+cargo tauri build
+# 3) crie a Release no GitHub com tag vX.Y.Z e anexe:
+#    - o instalador (NSIS/MSI) gerado em target/release/bundle/
+#    - o arquivo .sig correspondente
+#    - o latest.json gerado no bundle (deve ser o asset da Release)
+gh release create vX.Y.Z --title "Money 2026 vX.Y.Z" target/release/bundle/nsis/*setup.exe target/release/bundle/nsis/*.sig target/release/bundle/**/latest.json
+```
+
+Sem a variável `TAURI_SIGNING_PRIVATE_KEY`, o build gera instalador comum
+(sem artefatos de updater) e o app apenas avisa que não conseguiu verificar.
 
 ## Smoke test (obrigatório pós-build)
 
 ```powershell
-$p = Start-Process -FilePath "dist\Money2026.exe" -PassThru
-Start-Sleep -Seconds 12
+$p = Start-Process -FilePath "rust\target\debug\money-app.exe" -PassThru
+Start-Sleep -Seconds 8
 if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { "RUNNING-OK" } else { "EXITED" }
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 ```
@@ -72,5 +82,4 @@ Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 ## Armadilhas
 
 - O shell é **PowerShell 5.1**: sem `&&` (usar `;`).
-- PyInstaller leva ~1,5 min: usar timeout de ferramenta ≥ 300000 ms.
 - SQLite do usuário: `init_db` migra colunas; jamais deletar o banco real.

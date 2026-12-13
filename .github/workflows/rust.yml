@@ -1,0 +1,96 @@
+name: Rust
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: fmt/clippy/test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Formatacao
+        run: cargo fmt --all -- --check
+      - name: Clippy (core+db, todas as plataformas)
+        run: cargo clippy -p money-core -p money-db --all-targets --locked -- -D warnings
+      - name: Testes (core+db)
+        run: cargo test -p money-core -p money-db --locked
+      - name: Clippy + build do app (somente Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          cargo build -p money-app --locked
+
+  cross-mobile:
+    name: core p/ Android e iOS
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar Rust stable + targets mobile
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,aarch64-apple-ios
+      - name: cargo check money-core (Android/iOS)
+        run: |
+          cargo check -p money-core --target aarch64-linux-android --locked
+          cargo check -p money-core --target aarch64-apple-ios --locked
+
+  android-apk:
+    name: APK Android (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/apps/money-app
+    steps:
+      - uses: actions/checkout@v4
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Android SDK + NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-34 build-tools;34.0.0 ndk;26.3.11394342
+      - name: Rust + targets Android + Tauri CLI
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+      - name: Instalar Tauri CLI
+        run: cargo install tauri-cli --locked
+      - name: Gerar projeto Android e compilar APK
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11394342
+        run: |
+          cargo tauri android init
+          cargo tauri android build --apk --target aarch64
+      - name: Publicar APK como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: money2026-android-arm64
+          path: src-tauri/gen/android/app/build/outputs/apk/**/release/*.apk
+          if-no-files-found: error

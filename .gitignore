@@ -18,3 +18,5 @@ data/
 .env
 .idea/
 .vscode/
+rust/target/
+rust/apps/money-app/src-tauri/gen/

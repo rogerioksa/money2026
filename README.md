@@ -6,6 +6,12 @@ contas, transações com categorias, orçamentos, relatórios e importação QIF
 Interface web local (Flask + pywebview) empacotada em `.exe` único (PyInstaller).
 Dados em SQLite, dinheiro em centavos (inteiros), interface pt-BR / BRL.
 
+> **Migração para Rust em andamento** (`rust/`): núcleo de domínio puro +
+> SQLite compartilhados por uma casca Tauri 2 para **desktop e mobile**
+> (mesma base de código). O app Python continua sendo a versão utilizável
+> até a paridade completa — detalhes, paridade por módulo e como rodar em
+> `docs/07-rust-migration.md`.
+
 Fluxo atual de abertura de conta: o saldo de abertura é lançado manualmente no
 Extrato (não no cadastro da conta).
 
@@ -13,9 +19,8 @@ Extrato (não no cadastro da conta).
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[dev,build]"
+pip install -e ".[dev]"
 money99            # abre janela pywebview
-money99-build      # build:css + pyinstaller
 pytest             # testes
 ruff check src tests
 node --check "src\money99\web\static\js\app.js"
@@ -39,7 +44,7 @@ O projeto foi refinado para uso desktop com foco em produtividade e segurança:
   sugestões e dicionário pessoal salvo localmente
 - Propósito 90 dias: propósito + porquê, leitura em voz alta manhã/noite,
   sequência, calendário de 90 dias e card no painel (dados por perfil)
-- empacotamento com PyInstaller validado por smoke test do executável gerado
+- app Rust/Tauri (desktop e mobile) em `rust/` — ver `docs/07-rust-migration.md`
 
 ## Licença
 
@@ -54,20 +59,19 @@ textos em `src/money99/web/static/vendor/hunspell/`) e dicionário pt-BR VERO
 
 ## Instalação (Windows)
 
-1. Baixe o `Money2026.exe` da página de releases.
-2. (Opcional, recomendado) Verifique o hash SHA-256 do arquivo contra o
-   informado no release:
-   ```powershell
-   Get-FileHash Money2026.exe -Algorithm SHA256
-   ```
-3. Execute o `.exe`. Na primeira execução o Windows SmartScreen pode exibir
-   "Windows protegeu seu PC" (o executável não é assinado). Clique em
-   **Mais informações** → **Executar assim mesmo**.
-4. O aplicativo cria a pasta `data/` (ao lado do `.exe`) com o banco SQLite
-   e a chave de sessão. Faça backup dessa pasta periodicamente.
+A partir do código-fonte:
 
-O código-fonte correspondente está disponível como
-`Money2026-source-v0.1.0-beta.zip` (exigido pela licença GPL-3.0).
+```powershell
+pip install -e ".[dev]"
+money99
+```
+
+O aplicativo cria a pasta `data/` (ao lado do executável/código) com o banco
+SQLite e a chave de sessão. Faça backup dessa pasta periodicamente.
+
+> O EXE antigo (PyInstaller) foi removido do projeto e da Release. O
+> executável atual é o app Rust/Tauri em `rust/` — ver
+> `docs/07-rust-migration.md`.
 
 ## Documentação
 

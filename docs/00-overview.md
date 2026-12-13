@@ -11,14 +11,14 @@ mensais, relatórios e importação de extratos QIF/OFX.
 | Banco | SQLite (`data/money99.sqlite`), via SQLAlchemy 2.0 |
 | Dinheiro | Inteiro em centavos — nunca `float` |
 | Idioma/moeda | pt-BR / BRL |
-| Executável | `dist/Money2026.exe` (PyInstaller, `webview_pack.spec`) |
+| Executável | App Rust/Tauri em `rust/` (`docs/07-rust-migration.md`); EXE PyInstaller removido |
 | Python | 3.11+ |
 
 ## Estrutura
 
 ```
 src/money99/
-  main.py / __main_webview__.py   # entrypoints (CLI e PyInstaller)
+  main.py                         # entrypoint (CLI)
   app.py                          # create_app() + launcher pywebview
   data_path.py                    # pasta de dados gravável
   domain/                         # regras puras (money, account, transaction, budget)
@@ -28,7 +28,7 @@ src/money99/
   web/                            # templates/base.html + static/{css,js}
 tests/                            # pytest
 docs/                             # esta documentação
-webview_pack.spec                 # build do Money2026.exe
+rust/                             # app Rust/Tauri (desktop + mobile)
 ```
 
 ## Telas (SPA, hash-routes)
@@ -111,7 +111,7 @@ ambientes críticos:
 - textos de cadastro normalizados para MAIÚSCULAS na exibição e na gravação
 - corretor ortográfico pt-BR offline (Hunspell/WASM) com dicionário pessoal local
 - acompanhamento do Propósito 90 dias com leitura diária manhã/noite e sequência
-- validação de build via smoke test do executável gerado por PyInstaller
+- validação de build via smoke test do executável Rust/Tauri
 
 Essas melhorias têm como objetivo reduzir erro humano, aumentar velocidade de uso
 em tarefas repetitivas e manter a solução estável em operação local.

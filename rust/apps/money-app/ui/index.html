@@ -1,0 +1,1224 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Money 2026</title>
+    <link rel="stylesheet" href="./style.css">
+  </head>
+  <body>
+    <div id="app">
+      <div class="layout">
+        <!-- Botão para reabrir o menu (visível quando a lateral está oculta) -->
+        <button type="button" id="nav-show" class="nav-show hidden" title="Mostrar menu">☰ Menu</button>
+
+        <!-- Navegação lateral por áreas (estilo Money 99) -->
+        <nav class="sidenav" id="sidenav" aria-label="Áreas do Money">
+          <div class="side-head">
+            <span class="brand">Money 2026</span>
+            <button type="button" id="nav-toggle" class="nav-toggle" title="Ocultar menu" aria-label="Ocultar menu">«</button>
+          </div>
+          <label class="side-profile">Perfil
+            <span class="side-profile-row">
+              <select id="profile-select" aria-label="Perfil ativo"></select>
+              <button type="button" id="profile-new-btn" class="btn profile-new-btn" title="Novo perfil">+ Novo</button>
+            </span>
+          </label>
+          <span id="status" class="side-status">carregando…</span>
+
+          <div class="nav-group">Visão geral</div>
+          <button type="button" class="nav-item active" data-view="inicio"><span class="nav-ico">▸</span> Início</button>
+
+          <div class="nav-group">Movimentação</div>
+          <button type="button" class="nav-item" data-view="extrato"><span class="nav-ico">▸</span> Extrato e lançamentos</button>
+          <button type="button" class="nav-item" data-view="importar"><span class="nav-ico">▸</span> Importação de extratos</button>
+          <button type="button" class="nav-item business-only hidden" data-view="importar-nfe"><span class="nav-ico">▸</span> Importação NF-e (fornecedor)</button>
+
+          <div class="nav-group">Cadastros</div>
+          <button type="button" class="nav-item" data-view="contas"><span class="nav-ico">▸</span> Contas</button>
+          <button type="button" class="nav-item" data-view="categorias"><span class="nav-ico">▸</span> Categorias</button>
+
+          <div class="nav-group">Análise</div>
+          <button type="button" class="nav-item" data-view="relatorios"><span class="nav-ico">▸</span> Relatórios</button>
+          <button type="button" class="nav-item business-only hidden" data-view="mei"><span class="nav-ico">▸</span> MEI (relatórios e Caderno)</button>
+
+          <div class="nav-group business-only hidden">Negócios (MEI)</div>
+          <button type="button" class="nav-item business-only hidden" data-view="faturas"><span class="nav-ico">▸</span> Faturas</button>
+          <button type="button" class="nav-item business-only hidden" data-view="orcamentos"><span class="nav-ico">▸</span> Orçamentos</button>
+          <button type="button" class="nav-item business-only hidden" data-view="favorecidos"><span class="nav-ico">▸</span> Clientes / fornecedores</button>
+          <button type="button" class="nav-item business-only hidden" data-view="catalogo"><span class="nav-ico">▸</span> Catálogo</button>
+          <button type="button" class="nav-item business-only hidden" data-view="horas"><span class="nav-ico">▸</span> Horas trabalhadas</button>
+
+          <div class="nav-group">Sistema</div>
+          <button type="button" class="nav-item" data-view="config"><span class="nav-ico">▸</span> Configurações</button>
+
+          <div class="nav-group">Áreas Money</div>
+          <button type="button" class="nav-item" data-view="cartoes"><span class="nav-ico">▸</span> Cartões de crédito</button>
+          <button type="button" class="nav-item" data-view="investimentos"><span class="nav-ico">▸</span> Investimentos</button>
+          <button type="button" class="nav-item" data-view="planejamento"><span class="nav-ico">▸</span> Planejamento</button>
+          <button type="button" class="nav-item" id="shortcuts-open"><span class="nav-ico">?</span> Atalhos de teclado (F1)</button>
+          <button type="button" class="nav-item" id="lock-btn"><span class="nav-ico">▸</span> Bloquear sessão</button>
+        </nav>
+
+        <main class="content">
+          <!-- ======== INÍCIO ======== -->
+          <section class="view is-active" data-view-panel="inicio">
+            <h1 class="view-title">Início</h1>
+            <div class="cards">
+              <div class="card stat"><span class="stat-label">Saldo total</span><strong id="stat-balance" class="num">—</strong></div>
+              <div class="card stat"><span class="stat-label">Contas</span><strong id="stat-accounts" class="num">—</strong></div>
+              <div class="card stat"><span class="stat-label">A receber</span><strong id="stat-receivable" class="num">—</strong></div>
+              <div class="card stat"><span class="stat-label">A pagar</span><strong id="stat-payable" class="num">—</strong></div>
+              <div class="card stat"><span class="stat-label">Títulos vencidos</span><strong id="stat-overdue" class="num">—</strong></div>
+              <div class="card stat"><span class="stat-label">Próximos lançamentos</span><strong id="stat-future" class="num">—</strong></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>Últimos lançamentos</h2>
+                <button type="button" class="btn-link" data-goto="extrato">Abrir extrato</button></div>
+              <ul id="recent-list" class="simple-list"></ul>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>Lançamentos futuros</h2>
+                <button type="button" class="btn-link" data-goto="extrato">Abrir extrato</button></div>
+              <ul id="future-list" class="simple-list"></ul>
+            </div>
+          </section>
+
+          <!-- ======== EXTRATO (lista em cima com rolagem própria; lançamento no rodapé) ======== -->
+          <section class="view view-extrato" data-view-panel="extrato">
+            <h1 class="view-title">Extrato e lançamentos</h1>
+            <div class="panel extrato-panel">
+              <div class="panel-head">
+                <label>Conta do registro
+                  <select id="register-account"></select>
+                </label>
+                <label>Mostrar
+                  <select id="register-filter">
+                    <option value="all">Lançamentos e títulos</option>
+                    <option value="txn">Só lançamentos</option>
+                    <option value="title">Só a pagar / receber</option>
+                  </select>
+                </label>
+                <span id="register-balance" class="register-balance num"></span>
+                <button type="button" class="btn-primary" id="reconcile-toggle">Conciliar extrato</button>
+              </div>
+
+              <div id="reconcile-bar" class="reconcile-bar hidden">
+                <div class="form-row">
+                  <label>Data do extrato <input name="statement_date" type="date"></label>
+                  <label>Saldo do extrato (R$) <input name="statement_balance" inputmode="decimal" placeholder="0,00"></label>
+                  <button type="button" class="btn-primary" id="reconcile-start">Iniciar conciliação</button>
+                  <button type="button" class="btn hidden" id="reconcile-mark-selected">Marcar selecionados</button>
+                  <button type="button" class="btn hidden" id="reconcile-mark-all">Marcar todos até a data</button>
+                  <button type="button" class="btn hidden" id="reconcile-close">Fechar conciliação</button>
+                  <button type="button" class="btn hidden" id="reconcile-reopen">Reabrir</button>
+                  <button type="button" class="btn-link" id="reconcile-exit">Sair</button>
+                </div>
+                <p id="reconcile-summary" class="reconcile-summary"></p>
+              </div>
+
+              <div class="table-wrap register-scroll">
+                <table class="register">
+                  <thead><tr>
+                    <th id="reconcile-th" class="col-ok hidden">Conc.</th>
+                    <th class="col-date">Data</th><th>Descrição</th><th>Categoria</th>
+                    <th class="num">Pagamento</th><th class="num">Depósito</th><th class="num">Saldo</th>
+                    <th class="col-ok" title="Conciliado/baixado">✓</th><th></th>
+                  </tr></thead>
+                  <tbody id="register-body"></tbody>
+                </table>
+              </div>
+
+              <form id="settle-form" class="money-form settle-box hidden">
+                <strong>Baixar título <span id="settle-label"></span></strong>
+                <div class="form-row">
+                  <label>Conta <select name="account_id" required></select></label>
+                  <label>Data <input name="paid_date" type="date" required></label>
+                  <label>Valor pago (R$) <input name="amount" inputmode="decimal" required></label>
+                  <button type="submit" class="btn-primary">Confirmar baixa</button>
+                  <button type="button" class="btn" id="settle-cancel">Voltar</button>
+                </div>
+                <input type="hidden" name="title_id">
+                <input type="hidden" name="title_type">
+                <input type="hidden" name="title_account_id">
+                <input type="hidden" name="title_category_id">
+                <input type="hidden" name="title_description">
+                <input type="hidden" name="title_remaining">
+              </form>
+
+              <form id="txn-form" class="money-form txn-footer">
+                <input type="hidden" name="id">
+                <input type="hidden" name="edit_kind" value="txn">
+                <!-- Linha 1: CONTA -> LANÇAMENTO -> TIPO -->
+                <div class="form-row">
+                  <label class="field-account"><span class="fld-account">Conta</span> <select name="account_id" required></select></label>
+                  <label>Lançamento
+                    <select name="entry_mode">
+                      <option value="txn">Lançamento</option>
+                      <option value="payable">A pagar (título)</option>
+                      <option value="receivable">A receber (título)</option>
+                    </select>
+                  </label>
+                  <label class="field-kind">Tipo
+                    <select name="kind">
+                      <option value="expense">Saída</option>
+                      <option value="income">Entrada</option>
+                      <option value="transfer">Transferência</option>
+                    </select>
+                  </label>
+                  <label class="field-transfer hidden">Para a conta <select name="transfer_account_id"></select></label>
+                  <span id="entry-mode-hint" class="entry-hint">Movimentação da conta</span>
+                </div>
+                <!-- Linha 2: DATA -> DESCRIÇÃO -> CATEGORIA -> VALOR -> OBSERVAÇÃO -> DOCUMENTO FISCAL (MEI) -->
+                <div class="form-row row-fields">
+                  <label class="fld-date-wrap"><span class="fld-date">Data</span> <input name="date" type="date" required></label>
+                  <label class="grow desc-field fld-desc">Descrição <input name="description" required maxlength="240" autocomplete="off" placeholder="Ex.: Supermercado, salário, Pix recebido…">
+                    <div id="txn-suggest-box" class="suggest-box hidden"></div>
+                  </label>
+                  <label class="field-category fld-cat">Categoria <select name="category_id"></select></label>
+                </div>
+                <!-- Linha 3: VALOR -> OBSERVAÇÃO -> DOCUMENTO FISCAL (MEI) -->
+                <div class="form-row row-fields">
+                  <label class="fld-value">Valor (R$) <input name="amount" inputmode="decimal" required placeholder="0,00"></label>
+                  <label class="grow fld-notes-wrap"><span class="fld-notes">Observações</span> <input name="notes" maxlength="240"></label>
+                  <label class="check field-doc"><input name="doc_issued" type="checkbox"> Documento fiscal (MEI)</label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary" id="txn-save">Lançar</button>
+                  <button type="button" class="btn" id="txn-cancel" hidden>Cancelar edição</button>
+                </div>
+              </form>
+            </div>
+          </section>
+
+          <!-- ======== IMPORTAÇÃO DE EXTRATOS ======== -->
+          <section class="view" data-view-panel="importar">
+            <h1 class="view-title">Importação de extratos</h1>
+            <div class="panel">
+              <p class="section-caption">Envie um arquivo OFX, QIF ou CSV — ou cole o texto do extrato.
+                A pré-visualização marca duplicados (por ID externo ou data/valor/descrição) e sugere a
+                categoria pelo histórico de cada descrição.</p>
+              <form id="import-form" class="money-form">
+                <div class="form-row">
+                  <label>Conta de destino <select name="account_id" required></select></label>
+                  <label class="grow">Arquivo (OFX/QIF/CSV/TXT) <input name="file" type="file" accept=".ofx,.qfx,.qif,.csv,.txt,text/plain"></label>
+                </div>
+                <div class="form-row">
+                  <label class="grow">Conteúdo do extrato (colar texto)
+                    <textarea name="content" rows="6" placeholder="Cole aqui o texto do extrato bancário (data, descrição, valor)…"></textarea>
+                  </label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary">Pré-visualizar importação</button>
+                </div>
+              </form>
+
+              <div id="import-preview" class="hidden">
+                <p id="import-summary" class="import-summary"></p>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr>
+                      <th class="col-date">Data</th><th>Descrição</th><th class="num">Valor</th>
+                      <th>Categoria</th><th>Status</th>
+                    </tr></thead>
+                    <tbody id="import-body"></tbody>
+                  </table>
+                </div>
+                <div class="form-actions import-actions">
+                  <button type="button" class="btn-primary" id="import-commit">Importar lançamentos</button>
+                  <button type="button" class="btn" id="import-cancel">Limpar pré-visualização</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== IMPORTAÇÃO DE NF-E DO FORNECEDOR ======== -->
+          <section class="view" data-view-panel="importar-nfe">
+            <h1 class="view-title">Importação de NF-e do fornecedor</h1>
+            <div class="panel business-guard hidden">
+              <p>A importação de NF-e de fornecedor fica disponível no perfil <strong>Empresarial (MEI)</strong>.</p>
+              <button type="button" class="btn-primary" data-goto="perfis">Ir para Perfis</button>
+            </div>
+            <div class="business-body">
+            <div class="panel">
+              <p class="section-caption">Envie o <strong>XML autorizado da NF-e de entrada</strong> do fornecedor.
+                A pré-visualização confere chave de acesso, totais, duplicatas e o destinatário (perfil ativo).
+                Ao importar: cadastra o fornecedor, lança os <strong>títulos a pagar das duplicatas</strong> no Extrato
+                e, se marcado, cadastra/atualiza os itens no catálogo com entrada de estoque e dados fiscais do XML.
+                Reimportar a mesma chave é recusado.</p>
+              <form id="nfe-import-form" class="money-form">
+                <div class="form-row">
+                  <label class="grow">Arquivo XML da NF-e <input name="file" type="file" accept=".xml,text/xml"></label>
+                  <label>Conta dos títulos <select name="account_id"></select></label>
+                  <label>Categoria <select name="category_id"></select></label>
+                </div>
+                <div class="form-row">
+                  <label class="grow">Conteúdo do XML (colar, opcional)
+                    <textarea name="content" rows="4" placeholder="Cole aqui o conteúdo do XML da NF-e (nfeProc)…"></textarea>
+                  </label>
+                </div>
+                <div class="form-row">
+                  <label class="check"><input name="import_items" type="checkbox" checked> Cadastrar/atualizar itens no catálogo (entrada de estoque)</label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary">Pré-visualizar NF-e</button>
+                </div>
+              </form>
+
+              <div id="nfe-preview" class="hidden">
+                <p id="nfe-summary" class="import-summary"></p>
+                <ul id="nfe-warnings" class="nfe-warnings hidden"></ul>
+                <p><strong>Itens da NF-e</strong></p>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Código</th><th>Descrição</th><th>NCM · CFOP</th><th class="num">Qtd.</th><th class="num">Valor un.</th><th class="num">Total</th></tr></thead>
+                    <tbody id="nfe-items-body"></tbody>
+                  </table>
+                </div>
+                <p id="nfe-totals" class="section-caption"></p>
+                <p><strong>Duplicatas (títulos a pagar)</strong></p>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Parcela</th><th class="col-date">Vencimento</th><th class="num">Valor</th></tr></thead>
+                    <tbody id="nfe-dups-body"></tbody>
+                  </table>
+                </div>
+                <div class="form-actions import-actions">
+                  <button type="button" class="btn-primary" id="nfe-commit">Importar NF-e</button>
+                  <button type="button" class="btn" id="nfe-cancel">Limpar pré-visualização</button>
+                </div>
+              </div>
+            </div>
+            </div>
+          </section>
+
+          <!-- ======== CONTAS ======== -->
+          <section class="view" data-view-panel="contas">
+            <h1 class="view-title">Contas</h1>
+            <div class="panel">
+              <h2 id="account-form-title">Nova conta</h2>
+              <form id="account-form" class="money-form">
+                <input type="hidden" name="id">
+                <div class="form-row">
+                  <label class="grow">Nome <input name="name" required maxlength="120" placeholder="Ex.: Banco principal, Nubank…"></label>
+                  <label>Tipo
+                    <select name="type">
+                      <option value="bank">Banco</option>
+                      <option value="credit">Cartão de crédito</option>
+                      <option value="cash">Espécie</option>
+                      <option value="savings">Poupança</option>
+                      <option value="wallet">Carteira digital</option>
+                      <option value="investment">Investimento</option>
+                      <option value="asset">Bem</option>
+                      <option value="loan">Empréstimo</option>
+                    </select>
+                  </label>
+                  <label>Saldo inicial (R$) <input name="initial_balance" inputmode="decimal" placeholder="0,00"></label>
+                </div>
+                <div class="form-row field-credit hidden">
+                  <label>Limite de crédito (R$) <input name="credit_limit" inputmode="decimal" placeholder="0,00"></label>
+                  <label>Dia de fechamento <input name="closing_day" type="number" min="1" max="31" placeholder="Ex.: 25"></label>
+                  <label>Dia de vencimento <input name="due_day" type="number" min="1" max="31" placeholder="Ex.: 5"></label>
+                </div>
+                <div class="form-row field-loan hidden">
+                  <label>Taxa (% a.m.) <input name="loan_monthly_rate" inputmode="decimal" placeholder="0"></label>
+                  <label>Parcela mínima (R$) <input name="loan_min_payment" inputmode="decimal" placeholder="0,00"></label>
+                </div>
+                <div class="form-row">
+                  <label class="check"><input name="active" type="checkbox" checked> Conta ativa</label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary" id="account-save">Salvar conta</button>
+                  <button type="button" class="btn" id="account-cancel" hidden>Cancelar edição</button>
+                </div>
+              </form>
+
+              <div class="table-wrap">
+                <table class="register">
+                  <thead><tr><th>Nome</th><th>Tipo</th><th class="num">Saldo inicial</th><th class="num">Saldo atual</th><th class="num">Limite</th><th>Status</th><th></th></tr></thead>
+                  <tbody id="accounts-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== CATEGORIAS ======== -->
+          <section class="view" data-view-panel="categorias">
+            <h1 class="view-title">Categorias</h1>
+            <div class="panel">
+              <h2 id="category-form-title">Nova categoria</h2>
+              <form id="category-form" class="money-form">
+                <input type="hidden" name="id">
+                <div class="form-row">
+                  <label class="grow">Nome <input name="name" required maxlength="120" placeholder="Ex.: Alimentação, Salário…"></label>
+                  <label>Tipo
+                    <select name="kind">
+                      <option value="expense">Despesa</option>
+                      <option value="income">Receita</option>
+                    </select>
+                  </label>
+                  <label>Categoria pai <select name="parent_id"></select></label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary" id="category-save">Salvar categoria</button>
+                  <button type="button" class="btn" id="category-cancel" hidden>Cancelar edição</button>
+                </div>
+              </form>
+              <div class="table-wrap">
+                <table class="register">
+                  <thead><tr><th>Categoria</th><th>Tipo</th><th></th></tr></thead>
+                  <tbody id="categories-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== PERFIS ======== -->
+          <section class="view" data-view-panel="perfis">
+            <h1 class="view-title">Perfis (pessoal × empresarial/MEI)</h1>
+            <div class="panel">
+              <h2 id="profile-form-title">Novo perfil</h2>
+              <form id="profile-form" class="money-form">
+                <input type="hidden" name="id">
+                <div class="form-row">
+                  <label class="grow">Nome <input name="name" required maxlength="120"></label>
+                  <label>Tipo
+                    <select name="kind">
+                      <option value="personal">Pessoal</option>
+                      <option value="business">Empresarial (MEI)</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="field-business hidden">
+                  <div class="form-row">
+                    <label>CNPJ
+                      <span class="field-with-button">
+                        <input name="cnpj" maxlength="20" placeholder="00.000.000/0001-00">
+                        <button type="button" class="btn" id="profile-cnpj-lookup" title="Buscar dados na Receita">Buscar</button>
+                      </span>
+                    </label>
+                    <label class="grow">Razão social <input name="legal_name" maxlength="200"></label>
+                    <label class="grow">Nome fantasia <input name="trade_name" maxlength="200"></label>
+                  </div>
+                  <div class="form-row">
+                    <label>Abertura <input name="opened_on" type="date"></label>
+                    <label class="grow">Limite anual MEI (R$) <input name="annual_limit" inputmode="decimal" value="81.000,00"></label>
+                    <label>Atividades MEI
+                      <span class="check-group">
+                        <label class="check"><input type="checkbox" name="activities" value="comercio"> Comércio</label>
+                        <label class="check"><input type="checkbox" name="activities" value="industria"> Indústria</label>
+                        <label class="check"><input type="checkbox" name="activities" value="servicos" checked> Serviços</label>
+                      </span>
+                    </label>
+                  </div>
+                  <div id="cnpj-cnae-info" class="cnpj-info hidden"></div>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary" id="profile-save">Criar perfil e ativar</button>
+                  <button type="button" class="btn" id="profile-cancel" hidden>Cancelar edição</button>
+                </div>
+              </form>
+              <div class="table-wrap">
+                <table class="register">
+                  <thead><tr><th>Nome</th><th>Tipo</th><th>CNPJ</th><th>Atividade</th><th class="num">Limite anual</th><th>Ativo</th><th></th></tr></thead>
+                  <tbody id="profiles-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== RELATÓRIOS ======== -->
+          <section class="view" data-view-panel="relatorios">
+            <h1 class="view-title">Relatórios</h1>
+            <div class="panel">
+              <h2>Receitas e despesas por categoria (período do perfil)</h2>
+              <div class="table-wrap">
+                <table class="register">
+                  <thead><tr><th>Categoria</th><th>Tipo</th><th class="num">Total</th></tr></thead>
+                  <tbody id="reports-body"></tbody>
+                </table>
+              </div>
+              <h2>Vencimentos de títulos</h2>
+              <ul id="aging-list" class="simple-list"></ul>
+            </div>
+          </section>
+
+          <!-- ======== MEI (negócios) ======== -->
+          <section class="view" data-view-panel="mei">
+            <h1 class="view-title">MEI — Negócios</h1>
+
+            <div id="mei-placeholder" class="panel hidden">
+              <p>O perfil atual não é empresarial. Crie ou selecione um perfil
+                <strong>Empresarial (MEI)</strong> em Perfis para usar os relatórios do MEI.</p>
+              <button type="button" class="btn-primary" data-goto="perfis">Ir para Perfis</button>
+            </div>
+
+            <div id="mei-content" class="hidden">
+              <div class="panel">
+                <form id="mei-form" class="money-form">
+                  <div class="form-row">
+                    <label>Ano <input name="year" type="number" required></label>
+                    <label>Mês
+                      <select name="month">
+                        <option value="1">Janeiro</option><option value="2">Fevereiro</option>
+                        <option value="3">Março</option><option value="4">Abril</option>
+                        <option value="5">Maio</option><option value="6">Junho</option>
+                        <option value="7">Julho</option><option value="8">Agosto</option>
+                        <option value="9">Setembro</option><option value="10">Outubro</option>
+                        <option value="11">Novembro</option><option value="12">Dezembro</option>
+                      </select>
+                    </label>
+                    <button type="submit" class="btn-primary">Ver período</button>
+                    <button type="button" class="btn" id="mei-export">Exportar CSV do ano</button>
+                  </div>
+                </form>
+
+                <div class="cards">
+                  <div class="card stat"><span class="stat-label">Faturamento no ano</span><strong id="mei-revenue" class="num">—</strong></div>
+                  <div class="card stat"><span class="stat-label">Limite anual</span><strong id="mei-limit" class="num">—</strong></div>
+                  <div class="card stat"><span class="stat-label">DAS-MEI estimado/mês</span><strong id="mei-das" class="num">—</strong></div>
+                  <div class="card stat"><span class="stat-label">Lucro no ano</span><strong id="mei-profit" class="num">—</strong></div>
+                </div>
+                <p id="mei-limit-note" class="section-caption"></p>
+                <div class="limit-bar"><div id="mei-limit-fill"></div></div>
+
+                <h2>Resumo mensal</h2>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Mês</th><th class="num">Receita</th><th class="num">Despesa</th><th class="num">Resultado</th><th class="num">Fluxo líquido</th></tr></thead>
+                    <tbody id="mei-months-body"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="panel">
+                <h2 id="caderno-title">Caderno do MEI</h2>
+                <p id="caderno-period" class="section-caption"></p>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Nº</th><th>Linha</th><th class="num">Valor</th></tr></thead>
+                    <tbody id="caderno-body"></tbody>
+                  </table>
+                </div>
+                <div class="caderno-lists">
+                  <div>
+                    <h3>Vendas no mês</h3>
+                    <ul id="caderno-sales" class="simple-list"></ul>
+                  </div>
+                  <div>
+                    <h3>Despesas no mês</h3>
+                    <ul id="caderno-expenses" class="simple-list"></ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== FATURAS (Business) ======== -->
+          <section class="view" data-view-panel="faturas">
+            <h1 class="view-title">Faturas</h1>
+            <div class="panel business-guard hidden">
+              <p>Os recursos de negócio ficam disponíveis no perfil <strong>Empresarial (MEI)</strong>.</p>
+              <button type="button" class="btn-primary" data-goto="perfis">Ir para Perfis</button>
+            </div>
+            <div class="business-body">
+              <div class="panel">
+                <h2 id="invoice-form-title">Nova fatura (rascunho)</h2>
+                <form id="invoice-form" class="money-form">
+                  <input type="hidden" name="id">
+                  <div class="form-row">
+                    <label>Cliente <select name="favorecido_id" required></select></label>
+                    <label>Emissão <input name="issue_date" type="date" required></label>
+                    <label>Vencimento <input name="due_date" type="date" required></label>
+                    <label>Conta <select name="account_id"></select></label>
+                    <label>Categoria <select name="category_id"></select></label>
+                  </div>
+                  <div class="form-row">
+                    <label>Chave Pix <input name="pix_key" maxlength="120" placeholder="e-mail, CPF/CNPJ ou telefone"></label>
+                    <label>Desconto (R$) <input name="discount_amount" inputmode="decimal" value="0,00"></label>
+                    <label class="grow">Observações <input name="notes" maxlength="240"></label>
+                  </div>
+                </form>
+
+                <div class="pdv-panel">
+                  <div class="form-row pdv-head">
+                    <strong class="pdv-title">Produtos e serviços (PDV)</strong>
+                    <label class="grow">Buscar no catálogo <input id="invoice-search" type="search" placeholder="nome, código ou GTIN…"></label>
+                    <label>Qtd.
+                      <span class="pdv-qty">
+                        <button type="button" class="btn pdv-step" id="invoice-qty-minus" title="Diminuir quantidade">−</button>
+                        <input id="invoice-pdv-qty" value="1" inputmode="decimal" class="qty-input">
+                        <button type="button" class="btn pdv-step" id="invoice-qty-plus" title="Aumentar quantidade">+</button>
+                      </span>
+                    </label>
+                  </div>
+                  <div id="invoice-pdv-grid" class="pdv-grid"></div>
+                  <div class="form-row pdv-select-row">
+                    <label>Do catálogo <select id="invoice-catalog-item"></select></label>
+                    <label>Qtd. <input id="invoice-catalog-qty" value="1" inputmode="decimal" class="qty-input"></label>
+                    <button type="button" class="btn" id="invoice-add-catalog">Adicionar item</button>
+                    <span class="section-caption">ou clique em um produto/serviço na grade acima para adicionar com a Qtd. do PDV</span>
+                  </div>
+                  <div class="form-row pdv-extra">
+                    <label>Avulso: descrição <input id="invoice-custom-desc" maxlength="240"></label>
+                    <label>Qtd. <input id="invoice-custom-qty" value="1" inputmode="decimal" class="qty-input"></label>
+                    <label>Valor (R$) <input id="invoice-custom-price" value="0,00" inputmode="decimal" class="qty-input"></label>
+                    <label>Imposto <input id="invoice-custom-tax" maxlength="60"></label>
+                    <button type="button" class="btn" id="invoice-add-custom">Adicionar avulso</button>
+                    <label>Hora não faturada <select id="invoice-time-entry"></select></label>
+                    <button type="button" class="btn" id="invoice-add-time">Adicionar hora</button>
+                  </div>
+                </div>
+                <p><strong>Itens da fatura (carrinho)</strong></p>
+                <div id="invoice-items" class="invoice-items"></div>
+                <p>
+                  Subtotal dos itens: <b id="invoice-items-total" class="num">R$ 0,00</b> ·
+                  Desconto: <span id="invoice-discount-label" class="num">R$ 0,00</span> ·
+                  <strong>Total: <b id="invoice-grand-total" class="num">R$ 0,00</b></strong>
+                </p>
+                <div class="form-actions">
+                  <button type="button" class="btn-primary" id="invoice-save">Salvar rascunho da fatura</button>
+                  <button type="button" class="btn" id="invoice-cancel" hidden>Cancelar edição</button>
+                </div>
+                <p class="section-caption">Emitir gera o título a receber (baixa no Extrato); produtos baixam do estoque na emissão e voltam ao cancelar.</p>
+              </div>
+
+              <div class="panel">
+                <h2>Faturas</h2>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Nº</th><th>Cliente</th><th>Emissão</th><th>Vencimento</th><th class="num">Total</th><th>Status</th><th></th></tr></thead>
+                    <tbody id="invoices-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== ORÇAMENTOS (Business) ======== -->
+          <section class="view" data-view-panel="orcamentos">
+            <h1 class="view-title">Orçamentos</h1>
+            <div class="panel business-guard hidden">
+              <p>Os recursos de negócio ficam disponíveis no perfil <strong>Empresarial (MEI)</strong>.</p>
+              <button type="button" class="btn-primary" data-goto="perfis">Ir para Perfis</button>
+            </div>
+            <div class="business-body">
+              <div class="panel">
+                <h2 id="quote-form-title">Novo orçamento</h2>
+                <form id="quote-form" class="money-form">
+                  <input type="hidden" name="id">
+                  <div class="form-row">
+                    <label>Cliente <select name="favorecido_id" required></select></label>
+                    <label>Emissão <input name="issue_date" type="date" required></label>
+                    <label>Validade <input name="due_date" type="date" required></label>
+                    <label>Conta <select name="account_id"></select></label>
+                    <label>Categoria <select name="category_id"></select></label>
+                  </div>
+                  <div class="form-row">
+                    <label>Chave Pix <input name="pix_key" maxlength="120" placeholder="e-mail, CPF/CNPJ ou telefone"></label>
+                    <label>Desconto (R$) <input name="discount_amount" inputmode="decimal" value="0,00"></label>
+                    <label class="grow">Observações <input name="notes" maxlength="240"></label>
+                  </div>
+                </form>
+
+                <div class="pdv-panel">
+                  <div class="form-row pdv-head">
+                    <strong class="pdv-title">Produtos e serviços (PDV)</strong>
+                    <label class="grow">Buscar no catálogo <input id="quote-search" type="search" placeholder="nome, código ou GTIN…"></label>
+                    <label>Qtd.
+                      <span class="pdv-qty">
+                        <button type="button" class="btn pdv-step" id="quote-qty-minus" title="Diminuir quantidade">−</button>
+                        <input id="quote-pdv-qty" value="1" inputmode="decimal" class="qty-input">
+                        <button type="button" class="btn pdv-step" id="quote-qty-plus" title="Aumentar quantidade">+</button>
+                      </span>
+                    </label>
+                  </div>
+                  <div id="quote-pdv-grid" class="pdv-grid"></div>
+                  <div class="form-row pdv-select-row">
+                    <label>Do catálogo <select id="quote-catalog-item"></select></label>
+                    <label>Qtd. <input id="quote-catalog-qty" value="1" inputmode="decimal" class="qty-input"></label>
+                    <button type="button" class="btn" id="quote-add-catalog">Adicionar item</button>
+                    <span class="section-caption">ou clique em um produto/serviço na grade acima para adicionar com a Qtd. do PDV</span>
+                  </div>
+                  <div class="form-row pdv-extra">
+                    <label>Avulso: descrição <input id="quote-custom-desc" maxlength="240"></label>
+                    <label>Qtd. <input id="quote-custom-qty" value="1" inputmode="decimal" class="qty-input"></label>
+                    <label>Valor (R$) <input id="quote-custom-price" value="0,00" inputmode="decimal" class="qty-input"></label>
+                    <label>Imposto <input id="quote-custom-tax" maxlength="60"></label>
+                    <button type="button" class="btn" id="quote-add-custom">Adicionar avulso</button>
+                    <label>Hora não faturada <select id="quote-time-entry"></select></label>
+                    <button type="button" class="btn" id="quote-add-time">Adicionar hora</button>
+                  </div>
+                </div>
+                <p><strong>Itens do orçamento (carrinho)</strong></p>
+                <div id="quote-items" class="invoice-items"></div>
+                <p>
+                  Subtotal dos itens: <b id="quote-items-total" class="num">R$ 0,00</b> ·
+                  Desconto: <span id="quote-discount-label" class="num">R$ 0,00</span> ·
+                  <strong>Total: <b id="quote-grand-total" class="num">R$ 0,00</b></strong>
+                </p>
+                <div class="form-actions">
+                  <button type="button" class="btn-primary" id="quote-save">Salvar orçamento</button>
+                  <button type="button" class="btn" id="quote-cancel" hidden>Cancelar edição</button>
+                </div>
+                <p class="section-caption">Orçamento <strong>não baixa estoque nem gera título</strong>. Ao <strong>aprovar</strong>, ele vira fatura emitida: baixa o estoque dos produtos e entra no fluxo de faturamento (título a receber).</p>
+              </div>
+
+              <div class="panel">
+                <h2>Orçamentos</h2>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Nº</th><th>Cliente</th><th>Emissão</th><th>Validade</th><th class="num">Total</th><th>Status</th><th></th></tr></thead>
+                    <tbody id="quotes-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== FAVORECIDOS ======== -->
+          <section class="view" data-view-panel="favorecidos">
+            <h1 class="view-title">Clientes e fornecedores</h1>
+            <div class="panel business-guard hidden">
+              <p>Os recursos de negócio ficam disponíveis no perfil <strong>Empresarial (MEI)</strong>.</p>
+              <button type="button" class="btn-primary" data-goto="perfis">Ir para Perfis</button>
+            </div>
+            <div class="business-body">
+              <div class="panel">
+                <h2 id="favorecido-form-title">Novo favorecido</h2>
+                <form id="favorecido-form" class="money-form">
+                  <input type="hidden" name="id">
+                  <div class="form-row">
+                    <label class="grow">Nome <input name="name" required maxlength="160"></label>
+                    <label>Tipo
+                      <select name="kind">
+                        <option value="customer">Cliente</option>
+                        <option value="supplier">Fornecedor</option>
+                        <option value="both">Ambos</option>
+                      </select>
+                    </label>
+                    <label>Documento <input name="document" maxlength="20" placeholder="CPF/CNPJ"></label>
+                  </div>
+                  <div class="form-row">
+                    <label>Telefone <input name="phone" maxlength="40"></label>
+                    <label class="grow">E-mail <input name="email" maxlength="160"></label>
+                    <label>Prazo (dias) <input name="payment_terms_days" type="number" min="0" value="0"></label>
+                    <label>Limite de crédito (R$) <input name="credit_limit" inputmode="decimal" value="0,00"></label>
+                    <label class="check"><input name="active" type="checkbox" checked> Ativo</label>
+                  </div>
+                  <div class="form-row">
+                    <label class="grow">Observações <input name="notes" maxlength="240"></label>
+                  </div>
+                  <div class="form-actions">
+                    <button type="submit" class="btn-primary" id="favorecido-save">Salvar favorecido</button>
+                    <button type="button" class="btn" id="favorecido-cancel" hidden>Cancelar edição</button>
+                  </div>
+                </form>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Nome</th><th>Tipo</th><th>Documento</th><th class="num">Limite de crédito</th><th></th></tr></thead>
+                    <tbody id="favorecidos-body"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div id="statement-box" class="panel hidden">
+                <h2 id="statement-title">Demonstrativo do cliente</h2>
+                <p id="statement-summary" class="section-caption"></p>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Vencimento</th><th>Descrição</th><th>Tipo</th><th class="num">Valor</th><th class="num">Saldo</th><th>Status</th></tr></thead>
+                    <tbody id="statement-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== CATÁLOGO ======== -->
+          <section class="view" data-view-panel="catalogo">
+            <h1 class="view-title">Catálogo de produtos e serviços</h1>
+            <div class="panel business-guard hidden">
+              <p>Os recursos de negócio ficam disponíveis no perfil <strong>Empresarial (MEI)</strong>.</p>
+              <button type="button" class="btn-primary" data-goto="perfis">Ir para Perfis</button>
+            </div>
+            <div class="business-body">
+              <div class="panel">
+                <h2 id="catalog-form-title">Novo item</h2>
+                <form id="catalog-form" class="money-form">
+                  <input type="hidden" name="id">
+                  <div class="form-row">
+                    <label class="grow">Nome <input name="name" required maxlength="160"></label>
+                    <label>Tipo
+                      <select name="kind">
+                        <option value="product">Produto</option>
+                        <option value="service">Serviço</option>
+                      </select>
+                    </label>
+                    <label>Preço (R$) <input name="unit_price" inputmode="decimal" value="0,00"></label>
+                    <label>Unidade <input name="unit" maxlength="20" value="UN" class="qty-input"></label>
+                  </div>
+                  <div class="form-row">
+                    <label>Estoque <input name="stock_qty" inputmode="decimal" value="0"></label>
+                    <label>Estoque mínimo <input name="min_stock" inputmode="decimal" value="0"></label>
+                    <label>Imposto (texto) <input name="tax_code" maxlength="60"></label>
+                    <label class="grow">Descrição <input name="description" maxlength="240"></label>
+                    <label class="check"><input name="active" type="checkbox" checked> Ativo</label>
+                  </div>
+                  <fieldset class="fiscal-group">
+                    <legend>Dados fiscais do serviço — NFS-e</legend>
+                    <div class="form-row">
+                      <label>CNAE <input name="cnae_code" maxlength="7" inputmode="numeric" placeholder="0000000"></label>
+                      <label>Cód. serviço (município) <input name="service_code" maxlength="40" placeholder="código municipal"></label>
+                      <label>Item LC 116 <input name="lc116_item" maxlength="20" placeholder="1.05"></label>
+                      <label>NBS <input name="nbs_code" maxlength="20" placeholder="000000000"></label>
+                      <label>ISS (%) <input name="iss_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>Exigibilidade do ISS
+                        <select name="iss_exigibility">
+                          <option value="1">1 — Exigível</option>
+                          <option value="2">2 — Não incidente</option>
+                          <option value="3">3 — Isenção</option>
+                          <option value="4">4 — Imunidade</option>
+                          <option value="5">5 — Suspensão (decisão judicial)</option>
+                          <option value="6">6 — Suspensão (procedimento administrativo)</option>
+                        </select>
+                      </label>
+                      <label>Município de incidência (IBGE) <input name="service_municipality_code" maxlength="7" inputmode="numeric" placeholder="0000000"></label>
+                    </div>
+                  </fieldset>
+                  <fieldset class="fiscal-group">
+                    <legend>Dados fiscais do produto — NF-e e reforma tributária</legend>
+                    <div class="form-row">
+                      <label>GTIN <input name="gtin" maxlength="14" inputmode="numeric" placeholder="789…"></label>
+                      <label>SKU / cód. do item <input name="sku" maxlength="60" placeholder="cProd"></label>
+                      <label>NCM <input name="ncm" maxlength="8" inputmode="numeric" placeholder="00000000"></label>
+                      <label>CEST <input name="cest" maxlength="7" inputmode="numeric" placeholder="0000000"></label>
+                      <label>CFOP <input name="cfop" maxlength="4" inputmode="numeric" placeholder="5102"></label>
+                      <label>CSOSN/CST (ICMS) <input name="tax_regime_code" maxlength="3" placeholder="102"></label>
+                      <label>Origem
+                        <select name="tax_origin">
+                          <option value="0">0 — Nacional</option>
+                          <option value="1">1 — Estrangeira (importação direta)</option>
+                          <option value="2">2 — Estrangeira (mercado interno)</option>
+                          <option value="3">3 — Nacional (conteúdo importado &gt; 40%)</option>
+                          <option value="4">4 — Nacional (produção com incentivo)</option>
+                          <option value="5">5 — Nacional (conteúdo importado ≤ 40%)</option>
+                          <option value="6">6 — Estrangeira (sem similar nacional)</option>
+                          <option value="7">7 — Estrangeira (mercado interno, sem similar)</option>
+                          <option value="8">8 — Nacional (conteúdo importado &gt; 70%)</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div class="form-row">
+                      <label>ICMS (%) <input name="icms_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>IPI (%) <input name="ipi_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>PIS (%) <input name="pis_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>CST PIS <input name="pis_cst" maxlength="2" inputmode="numeric" placeholder="01" class="qty-input"></label>
+                      <label>COFINS (%) <input name="cofins_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>CST COFINS <input name="cofins_cst" maxlength="2" inputmode="numeric" placeholder="01" class="qty-input"></label>
+                      <label>Classif. tributária IBS/CBS <input name="c_class_trib" maxlength="6" inputmode="numeric" placeholder="000001"></label>
+                      <label>IBS (%) <input name="ibs_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>CBS (%) <input name="cbs_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                    </div>
+                    <div class="form-row">
+                      <label>CST IBS/CBS <input name="cst_ibs_cbs" maxlength="3" inputmode="numeric" placeholder="000"></label>
+                      <label>IBS-UF (%) <input name="ibs_uf_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>IBS-Mun (%) <input name="ibs_mun_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>Redução BC IBS/CBS (%) <input name="ibs_cbs_bc_reduction_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>Redução alíquota IBS/CBS (%) <input name="ibs_cbs_aliquot_reduction_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                      <label>Cód. crédito presumido <input name="ibs_cbs_presumed_credit_code" maxlength="3" inputmode="numeric" placeholder="000"></label>
+                      <label>Crédito presumido (%) <input name="ibs_cbs_presumed_credit_rate" inputmode="decimal" placeholder="0,00" class="qty-input"></label>
+                    </div>
+                  </fieldset>
+                  <p class="section-caption">Os dados fiscais do catálogo são copiados (snapshot) para o item da fatura ao incluí-lo — alterações posteriores no catálogo não mudam faturas já lançadas. Campos vazios/zero = não informado.</p>
+                  <div class="form-actions">
+                    <button type="submit" class="btn-primary" id="catalog-save">Salvar item</button>
+                    <button type="button" class="btn" id="catalog-cancel" hidden>Cancelar edição</button>
+                  </div>
+                </form>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Nome</th><th>Tipo</th><th class="num">Preço</th><th class="num">Estoque</th><th class="num">Mínimo</th><th>Dados fiscais (NFS-e/NF-e)</th><th></th></tr></thead>
+                    <tbody id="catalog-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== HORAS ======== -->
+          <section class="view" data-view-panel="horas">
+            <h1 class="view-title">Horas trabalhadas</h1>
+            <div class="panel business-guard hidden">
+              <p>Os recursos de negócio ficam disponíveis no perfil <strong>Empresarial (MEI)</strong>.</p>
+              <button type="button" class="btn-primary" data-goto="perfis">Ir para Perfis</button>
+            </div>
+            <div class="business-body">
+              <div class="panel">
+                <h2 id="time-form-title">Novo apontamento</h2>
+                <form id="time-form" class="money-form">
+                  <input type="hidden" name="id">
+                  <div class="form-row">
+                    <label class="grow">Descrição <input name="description" required maxlength="240"></label>
+                    <label>Data <input name="work_date" type="date" required></label>
+                    <label>Horas <input name="hours" inputmode="decimal" required value="1" class="qty-input"></label>
+                    <label>Valor-hora (R$) <input name="hourly_rate" inputmode="decimal" required value="0,00"></label>
+                    <label>Cliente <select name="favorecido_id"></select></label>
+                  </div>
+                  <div class="form-actions">
+                    <button type="submit" class="btn-primary" id="time-save">Salvar apontamento</button>
+                    <button type="button" class="btn" id="time-cancel" hidden>Cancelar edição</button>
+                  </div>
+                </form>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Data</th><th>Descrição</th><th>Cliente</th><th class="num">Horas</th><th class="num">Valor-hora</th><th class="num">Total</th><th>Faturada</th><th></th></tr></thead>
+                    <tbody id="time-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== CARTÕES DE CRÉDITO ======== -->
+          <section class="view view-extrato" data-view-panel="cartoes">
+            <h1 class="view-title">Cartões de crédito</h1>
+            <div class="panel extrato-panel">
+              <div class="panel-head">
+                <label>Cartão
+                  <select id="card-filter"></select>
+                </label>
+                <span id="card-summaries" class="section-caption"></span>
+              </div>
+
+              <div class="table-wrap register-scroll">
+                <table class="register">
+                  <thead><tr><th>Cartão</th><th>Período</th><th>Vencimento</th><th class="num">Total</th><th class="num">Pago</th><th class="num">Restante</th><th>Status</th><th></th></tr></thead>
+                  <tbody id="card-invoices-body"></tbody>
+                </table>
+              </div>
+
+              <div id="card-invoice-detail" class="hidden">
+                <p><strong id="card-detail-title">Parcelas da fatura</strong></p>
+                <div class="table-wrap">
+                  <table class="register">
+                    <thead><tr><th>Descrição</th><th>Parcela</th><th>Vencimento</th><th class="num">Valor</th><th class="num">Pago</th><th class="num">Saldo</th><th>Status</th></tr></thead>
+                    <tbody id="card-titles-body"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <form id="card-purchase-form" class="money-form txn-footer">
+                <strong>Nova compra no cartão</strong>
+                <p class="section-caption">Compras parceladas geram um título a pagar por parcela, agrupado na fatura do ciclo (fechamento/vencimento definidos na conta do cartão, em Contas). O limite comprometido é a soma dos saldos em aberto.</p>
+                <div class="form-row">
+                  <label>Cartão <select name="account_id" required></select></label>
+                  <label>Data <input name="date" type="date" required></label>
+                  <label class="grow">Descrição <input name="description" required maxlength="240"></label>
+                  <label>Valor (R$) <input name="amount" inputmode="decimal" required></label>
+                  <label>Parcelas <input name="installments" type="number" min="1" max="60" value="1" class="qty-input"></label>
+                  <label>Categoria <select name="category_id"></select></label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary">Lançar compra no cartão</button>
+                </div>
+              </form>
+
+              <form id="card-pay-form" class="money-form txn-footer">
+                <strong>Pagar fatura</strong>
+                <div class="form-row">
+                  <label class="grow">Fatura <select name="invoice_id" required></select></label>
+                  <label>Origem do pagamento
+                    <select name="source_mode">
+                      <option value="new">Novo débito na conta</option>
+                      <option value="existing">Lançamento já existente na conta</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="form-row">
+                  <label>Conta de origem <select name="bank_account_id" required></select></label>
+                  <label id="card-pay-date-wrap">Data do pagamento <input name="paid_date" type="date" required></label>
+                  <label id="card-pay-txn-wrap" class="grow hidden">Lançamento existente <select name="transaction_id"></select></label>
+                  <button type="submit" class="btn-primary">Pagar fatura</button>
+                </div>
+                <p class="section-caption">Novo débito: cada parcela em aberto é baixada com um débito na conta de origem. Lançamento existente: escolha um lançamento de saída ainda não vinculado — ele é relacionado às parcelas em aberto (se cobrir mais de uma, é dividido entre elas, mantendo o mesmo total; se exceder o saldo da fatura, a operação é recusada).</p>
+              </form>
+            </div>
+          </section>
+
+          <!-- ======== INVESTIMENTOS ======== -->
+          <section class="view" data-view-panel="investimentos">
+            <h1 class="view-title">Investimentos</h1>
+            <div class="cards">
+              <div class="card stat"><span class="stat-label">Custo das posições</span><strong id="inv-total-cost" class="num">—</strong></div>
+              <div class="card stat"><span class="stat-label">Valor de mercado</span><strong id="inv-total-market" class="num">—</strong></div>
+              <div class="card stat"><span class="stat-label">Ganho não realizado</span><strong id="inv-total-unrealized" class="num">—</strong></div>
+              <div class="card stat"><span class="stat-label">Realizado + renda</span><strong id="inv-total-gains" class="num">—</strong></div>
+            </div>
+
+            <div class="panel">
+              <h2 id="investment-asset-form-title">Novo ativo</h2>
+              <form id="investment-asset-form" class="money-form">
+                <input type="hidden" name="id">
+                <div class="form-row">
+                  <label>Ticker <input name="ticker" required maxlength="24" placeholder="PETR4"></label>
+                  <label class="grow">Nome <input name="name" maxlength="160"></label>
+                  <label>Classe
+                    <select name="asset_class">
+                      <option value="stock">Ação</option>
+                      <option value="fii">FII</option>
+                      <option value="etf">ETF</option>
+                      <option value="bdr">BDR</option>
+                      <option value="crypto">Criptomoeda</option>
+                      <option value="option">Opção (CALL/PUT)</option>
+                      <option value="treasury">Tesouro Direto</option>
+                      <option value="cdb">CDB</option>
+                      <option value="lci">LCI</option>
+                      <option value="lca">LCA</option>
+                    </select>
+                  </label>
+                  <label>Indexador (renda fixa)
+                    <select name="indexator">
+                      <option value="prefixado">Prefixado</option>
+                      <option value="cdi">CDI (% do CDI)</option>
+                      <option value="ipca">IPCA+</option>
+                    </select>
+                  </label>
+                  <label>Taxa contratada (%) <input name="contracted_rate" inputmode="decimal" value="0" class="qty-input"></label>
+                  <label>Cotação atual (R$) <input name="current_price" inputmode="decimal" placeholder="manual"></label>
+                  <label class="check"><input name="active" type="checkbox" checked> Ativo</label>
+                </div>
+                <div class="form-row field-option hidden">
+                  <label>Tipo da opção
+                    <select name="option_type">
+                      <option value="call">CALL (compra)</option>
+                      <option value="put">PUT (venda)</option>
+                    </select>
+                  </label>
+                  <label>Ativo-objeto <input name="underlying_ticker" maxlength="24" placeholder="PETR4"></label>
+                  <label>Strike (R$) <input name="strike_price" inputmode="decimal" value="0,00"></label>
+                  <label>Vencimento <input name="expiry_date" type="date"></label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary" id="investment-asset-save">Salvar ativo</button>
+                  <button type="button" class="btn" id="investment-asset-cancel" hidden>Cancelar edição</button>
+                </div>
+              </form>
+              <p class="section-caption">Renda variável (ações, FIIs, ETFs, BDRs, criptomoedas e opções) usa custo médio; renda fixa usa lotes FIFO e é avaliada pelo custo (accrual por CDI/IPCA ainda não portado). A cotação é manual. Opções compradas que vencem são zeradas pelo evento “Vencimento”, com perda do prêmio.</p>
+            </div>
+
+            <div class="panel">
+              <h2>Posições</h2>
+              <div class="table-wrap">
+                <table class="register">
+                  <thead><tr><th>Ativo</th><th>Classe</th><th class="num">Qtd.</th><th class="num">Preço médio</th><th class="num">Custo</th><th class="num">Mercado</th><th class="num">Não realizado</th><th class="num">Realizado</th><th class="num">Renda</th><th></th></tr></thead>
+                  <tbody id="investment-positions-body"></tbody>
+                </table>
+              </div>
+              <p id="investment-allocation" class="section-caption"></p>
+            </div>
+
+            <div class="panel">
+              <h2>Registrar evento</h2>
+              <form id="investment-event-form" class="money-form">
+                <div class="form-row">
+                  <label>Ativo <select name="asset_id" required></select></label>
+                  <label>Tipo
+                    <select name="event_type">
+                      <option value="buy">Compra</option>
+                      <option value="sell">Venda</option>
+                      <option value="dividend">Dividendo</option>
+                      <option value="jcp">JCP</option>
+                      <option value="split">Desdobramento (split)</option>
+                      <option value="expire">Vencimento (expirar opção)</option>
+                    </select>
+                  </label>
+                  <label>Data <input name="date" type="date" required></label>
+                  <label>Qtd. <input name="qty" inputmode="decimal" value="1" class="qty-input"></label>
+                  <label>Preço unit. (R$) <input name="unit_price" inputmode="decimal" value="0,00"></label>
+                  <label>Valor recebido (R$) <input name="amount" inputmode="decimal" value="0,00"></label>
+                  <label class="grow">Observações <input name="notes" maxlength="240"></label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary">Registrar evento</button>
+                </div>
+                <p class="section-caption">Compra/venda: quantidade e preço unitário. Dividendo/JCP: valor recebido. Split: quantidade = fator de desdobramento. Vencimento: zera a opção comprada (perda do prêmio).</p>
+              </form>
+
+              <h2 id="investment-events-title">Eventos do ativo</h2>
+              <div class="table-wrap">
+                <table class="register">
+                  <thead><tr><th>Data</th><th>Tipo</th><th class="num">Qtd.</th><th class="num">Preço un.</th><th class="num">Valor</th><th>Obs.</th><th></th></tr></thead>
+                  <tbody id="investment-events-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- ======== PLANEJAMENTO ======== -->
+          <section class="view" data-view-panel="planejamento">
+            <h1 class="view-title">Planejamento orçamentário</h1>
+            <div class="panel">
+              <form id="budget-controls" class="money-form">
+                <div class="form-row">
+                  <label>Ano <input name="year" type="number" min="2000" max="2200" required class="qty-input"></label>
+                  <label>Mês
+                    <select name="month">
+                      <option value="1">Janeiro</option><option value="2">Fevereiro</option><option value="3">Março</option>
+                      <option value="4">Abril</option><option value="5">Maio</option><option value="6">Junho</option>
+                      <option value="7">Julho</option><option value="8">Agosto</option><option value="9">Setembro</option>
+                      <option value="10">Outubro</option><option value="11">Novembro</option><option value="12">Dezembro</option>
+                    </select>
+                  </label>
+                  <label>Tipo
+                    <select name="kind">
+                      <option value="expense">Despesas</option>
+                      <option value="income">Receitas</option>
+                    </select>
+                  </label>
+                  <button type="submit" class="btn-primary">Atualizar</button>
+                </div>
+              </form>
+              <p id="budget-alerts" class="import-summary"></p>
+              <div class="table-wrap">
+                <table class="register">
+                  <thead><tr><th>Categoria</th><th class="num">Planejado</th><th class="num">Realizado</th><th class="num">Restante</th><th>Progresso</th><th class="num">Anual plan.</th><th class="num">Anual realiz.</th></tr></thead>
+                  <tbody id="budget-body"></tbody>
+                </table>
+              </div>
+              <p class="section-caption">O planejado do mês, quando registrado, vale mais que a cota anual/12. O realizado soma subcategorias nas categorias paias e ignora transferências.</p>
+            </div>
+
+            <div class="panel">
+              <h2>Definir planejado</h2>
+              <form id="budget-monthly-form" class="money-form">
+                <div class="form-row">
+                  <label>Categoria <select name="category_id" required></select></label>
+                  <label>Planejado do mês (R$) <input name="planned" inputmode="decimal" required></label>
+                  <button type="submit" class="btn-primary">Salvar planejado do mês</button>
+                </div>
+              </form>
+              <form id="budget-annual-form" class="money-form">
+                <div class="form-row">
+                  <label>Categoria <select name="category_id" required></select></label>
+                  <label>Planejado anual (R$) <input name="annual_planned" inputmode="decimal" required></label>
+                  <button type="submit" class="btn-primary">Salvar planejado anual</button>
+                </div>
+              </form>
+            </div>
+          </section>
+
+          <!-- ======== CONFIGURAÇÕES ======== -->
+          <section class="view" data-view-panel="config">
+            <h1 class="view-title">Configurações</h1>
+
+            <div class="panel">
+              <h2>Backup do banco de dados</h2>
+              <p class="section-caption">O backup gera uma cópia consistente do banco na pasta
+                <code>backups</code> ao lado do arquivo de dados. Restaurar valida a integridade do
+                arquivo e cria automaticamente uma cópia pré-restauração do estado atual.</p>
+              <p>Banco atual: <code id="backup-db-path">—</code></p>
+              <div class="form-actions">
+                <button type="button" class="btn-primary" id="backup-create">Criar backup agora</button>
+              </div>
+              <div class="table-wrap" style="margin-top: 0.8rem">
+                <table class="register">
+                  <thead><tr><th>Arquivo</th><th>Data</th><th class="num">Tamanho</th><th></th></tr></thead>
+                  <tbody id="backups-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel">
+              <h2>Atualizações</h2>
+              <p class="section-caption">Ao abrir, o aplicativo verifica novas versões no GitHub
+                (<code>rogerioksa/money2026</code>). Atualizações oficiais são assinadas digitalmente e
+                instaladas pelo instalador do Tauri; a chave privada de assinatura fica fora do repositório
+                (em <code>~/.tauri/money2026.key</code>).</p>
+              <p>Versão atual: <code id="update-current">—</code></p>
+              <p id="update-status" class="section-caption">—</p>
+              <progress id="update-progress" class="hidden" max="100" value="0" style="width: 100%"></progress>
+              <div class="form-actions">
+                <button type="button" class="btn-primary" id="update-check">Verificar atualizações no GitHub</button>
+                <button type="button" class="btn hidden" id="update-install">Baixar e instalar atualização</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <h2>Sobre o aplicativo</h2>
+              <dl class="about-list">
+                <dt>Aplicativo</dt><dd>Money 2026</dd>
+                <dt>Versão</dt><dd id="about-version">—</dd>
+                <dt>Núcleo (Rust)</dt><dd id="about-core">—</dd>
+                <dt>Schema do banco</dt><dd id="about-schema">—</dd>
+                <dt>Plataforma</dt><dd id="about-platform">—</dd>
+                <dt>Banco de dados</dt><dd><code id="about-db">—</code></dd>
+                <dt>Tecnologia</dt><dd>Rust + Tauri 2 (desktop e mobile) + SQLite</dd>
+                <dt>Licença</dt><dd>GPL-3.0-or-later</dd>
+              </dl>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <footer class="statusbar">
+        <span id="message" role="status">Pronto.</span>
+        <span id="statusbar-db" class="statusbar-db"></span>
+      </footer>
+    </div>
+    <div id="auth-overlay" class="modal-overlay">
+      <div class="modal-panel auth-panel">
+        <h2 id="auth-title">Money 2026</h2>
+        <p id="auth-message" class="section-caption"></p>
+        <form id="auth-form" class="money-form">
+          <label>Usuário <input id="auth-username" required maxlength="60" autocomplete="username"></label>
+          <label>Senha <input id="auth-password" type="password" required autocomplete="current-password"></label>
+          <label id="auth-confirm-row">Confirmar senha <input id="auth-confirm" type="password" autocomplete="new-password"></label>
+          <div class="form-actions">
+            <button type="submit" class="btn-primary" id="auth-submit">Entrar</button>
+          </div>
+        </form>
+        <p class="section-caption">Acesso local: a senha é guardada como hash PBKDF2 (nunca em texto claro) e a sessão vale só enquanto o aplicativo estiver aberto.</p>
+      </div>
+    </div>
+    <div id="shortcuts-help" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+      <div class="modal-panel">
+        <h2 id="shortcuts-title">Atalhos de teclado</h2>
+        <table class="register shortcuts-table">
+          <thead><tr><th>Atalho</th><th>Ação</th></tr></thead>
+          <tbody>
+            <tr><td><kbd>Alt</kbd>+<kbd>I</kbd></td><td>Início</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>E</kbd></td><td>Extrato e lançamentos</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>X</kbd></td><td>Importação de extratos</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>N</kbd></td><td>Importação NF-e do fornecedor (perfil MEI)</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>C</kbd></td><td>Contas</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>A</kbd></td><td>Categorias</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>R</kbd></td><td>Relatórios</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>M</kbd></td><td>MEI — relatórios e Caderno (perfil MEI)</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>F</kbd></td><td>Faturas</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>O</kbd></td><td>Orçamentos</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>L</kbd></td><td>Clientes / fornecedores</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>T</kbd></td><td>Catálogo</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>H</kbd></td><td>Horas trabalhadas</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>J</kbd></td><td>Cartões de crédito</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>V</kbd></td><td>Investimentos</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>P</kbd></td><td>Planejamento</td></tr>
+            <tr><td><kbd>Alt</kbd>+<kbd>G</kbd></td><td>Configurações</td></tr>
+            <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td><td>Ir ao N-ésimo item visível do menu lateral</td></tr>
+            <tr><td><kbd>Ctrl</kbd>+<kbd>N</kbd></td><td>Novo lançamento (Extrato, foco na descrição)</td></tr>
+            <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Buscar (PDV da tela atual ou Extrato)</td></tr>
+            <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>Salvar o formulário principal da tela atual</td></tr>
+            <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Alt</kbd>+<kbd>B</kbd></td><td>Ocultar/mostrar o menu lateral</td></tr>
+            <tr><td><kbd>F1</kbd> ou <kbd>?</kbd></td><td>Esta ajuda</td></tr>
+            <tr><td><kbd>Esc</kbd></td><td>Fechar esta ajuda</td></tr>
+          </tbody>
+        </table>
+        <div class="form-actions">
+          <button type="button" class="btn-primary" id="shortcuts-close">Fechar</button>
+        </div>
+      </div>
+    </div>
+    <script src="./suggest.js"></script>
+    <script src="./main.js"></script>
+  </body>
+</html>

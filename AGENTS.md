@@ -9,16 +9,16 @@ Roda como janela nativa — não há URL de servidor para navegar.
 ## Setup e comandos (Windows / PowerShell 5.1)
 
 - Venv existente: `.\.venv\Scripts\python.exe` (Python 3.14 instalado; requer 3.11+).
-- Instalar: `pip install -e ".[dev,build]"` (dev: pytest/ruff; build: pyinstaller).
-- Rodar: `money99` ou `.\.venv\Scripts\python.exe -m money99.__main_webview__`.
+- Instalar: `pip install -e ".[dev]"` (dev: pytest/ruff).
+- Rodar (fonte): `money99`. App Rust/Tauri: ver `docs/07-rust-migration.md`.
 - Verificar antes de entregar, nesta ordem:
   1. `.\.venv\Scripts\python.exe -m pytest -q`
   2. `.\.venv\Scripts\python.exe -m ruff check src tests`
   3. `node --check "src\money99\web\static\js\app.js"`
 - Teste focado: `.\.venv\Scripts\python.exe -m pytest tests/test_web_api.py -q` (ou `-k nome`).
-- Build EXE: `.\.venv\Scripts\pyinstaller.exe webview_pack.spec --noconfirm --clean`
-  (~1,5 min; timeout de ferramenta ≥ 300000 ms). Saída `dist/Money2026.exe`; fazer smoke:
-  iniciar o processo, esperar ~12 s e conferir que segue vivo (`RUNNING-OK`).
+- Build do app: **Rust/Tauri** em `rust/` (`cargo build -p money-app`; detalhes em
+  `docs/07-rust-migration.md`). O EXE antigo PyInstaller foi removido — não recriar
+  `webview_pack.spec`, workflow de release do EXE nem updater automático.
 
 ## Layout
 

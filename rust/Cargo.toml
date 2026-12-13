@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/money-core",
+    "crates/money-db",
+    "apps/money-app/src-tauri",
+]
+
+[workspace.package]
+version = "1.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.85"
+
+[workspace.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+money-core = { path = "crates/money-core" }
+money-db = { path = "crates/money-db" }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+hmac = "0.12"
+sha2 = "0.10"
+rand = "0.9"
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+# Login/PBKDF2 em build debug: otimiza so a criptografia (sem isso, cada
+# verificacao de senha leva segundos no perfil dev).
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.hmac]
+opt-level = 3
+
+[profile.dev.package.digest]
+opt-level = 3
+
+[profile.dev.package.money-db]
+opt-level = 3

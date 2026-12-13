@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissoes padrao da janela principal (comandos proprios do app)",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
