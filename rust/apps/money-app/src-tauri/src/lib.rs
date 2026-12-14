@@ -345,6 +345,29 @@ fn save_mei_csv(
     Ok(file.display().to_string())
 }
 
+/// Gera o PDF dos relatórios em `exports/relatorio-<data>.pdf` ao lado do
+/// banco e devolve o caminho completo.
+#[tauri::command]
+fn export_reports_pdf(
+    state: tauri::State<'_, DbState>,
+    profile_id: Option<i64>,
+) -> Result<String, String> {
+    let db = lock_db(&state)?;
+    let base = db
+        .database_path()
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| "banco em memória não tem pasta de exports".to_string())?;
+    let dir = base
+        .parent()
+        .map(|p| p.join("exports"))
+        .ok_or_else(|| "pasta do banco inválida".to_string())?;
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let file = dir.join(format!("relatorio-{stamp}.pdf"));
+    db.export_reports_pdf(profile_id, &file)
+        .map_err(|e| e.to_string())?;
+    Ok(file.display().to_string())
+}
+
 #[tauri::command]
 fn delete_profile(state: tauri::State<'_, DbState>, profile_id: i64) -> Result<(), String> {
     lock_db(&state)?
@@ -1662,6 +1685,7 @@ pub fn run() {
             mei_das,
             mei_export_csv,
             save_mei_csv,
+            export_reports_pdf,
             lookup_cnpj,
             create_favorecido,
             list_favorecidos,

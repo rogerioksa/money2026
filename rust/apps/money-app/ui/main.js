@@ -1013,6 +1013,15 @@ function renderReports() {
   });
 }
 
+$("#reports-pdf")?.addEventListener("click", async () => {
+  try {
+    const path = await call("export_reports_pdf", { profileId: state.profileId });
+    message(`PDF gerado em ${path}.`);
+  } catch (err) {
+    message(String(err), true);
+  }
+});
+
 /* ================= formulários: contas ================= */
 
 function setAccountConditionalFields() {

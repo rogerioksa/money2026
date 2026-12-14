@@ -1373,6 +1373,187 @@ impl Db {
         Ok(format!("\u{feff}{}\r\n", lines.join("\r\n")))
     }
 
+    /// Gera o PDF dos relatórios (totais por categoria + aging de títulos,
+    /// mesmos dados da tela Relatórios) no caminho destino.
+    pub fn export_reports_pdf(
+        &self,
+        profile_id: Option<i64>,
+        dest: &std::path::Path,
+    ) -> DbResult<()> {
+        let profile_name = match profile_id {
+            Some(pid) => self.get_profile(pid)?.name,
+            None => "Todos os perfis".to_string(),
+        };
+        let categories = self.list_categories(profile_id, None)?;
+        let by_id: std::collections::HashMap<i64, &CategoryRow> =
+            categories.iter().map(|cat| (cat.id, cat)).collect();
+        let mut totals: std::collections::BTreeMap<i64, i64> = std::collections::BTreeMap::new();
+        for txn in self.list_transactions(profile_id, None, None, None)? {
+            if txn.transfer_account_id.is_some() {
+                continue;
+            }
+            if !txn.splits.is_empty() {
+                for split in &txn.splits {
+                    *totals.entry(split.category_id).or_insert(0) += split.amount.abs();
+                }
+            } else if let Some(cat_id) = txn.category_id {
+                *totals.entry(cat_id).or_insert(0) += txn.amount.abs();
+            }
+        }
+        let mut rows: Vec<(String, String, i64)> = totals
+            .iter()
+            .filter_map(|(id, total)| {
+                by_id.get(id).map(|cat| {
+                    (
+                        cat.name.clone(),
+                        if cat.kind == "income" {
+                            "Receita".to_string()
+                        } else {
+                            "Despesa".to_string()
+                        },
+                        *total,
+                    )
+                })
+            })
+            .filter(|(_, _, total)| *total != 0)
+            .collect();
+        rows.sort_by_key(|r| std::cmp::Reverse(r.2));
+        let income_total: i64 = rows.iter().filter(|r| r.1 == "Receita").map(|r| r.2).sum();
+        let expense_total: i64 = rows.iter().filter(|r| r.1 == "Despesa").map(|r| r.2).sum();
+
+        let today = chrono::Local::now().date_naive();
+        let today_text = today.format("%d/%m/%Y").to_string();
+        let labels = [
+            "A vencer",
+            "Vencido 1-30 dias",
+            "Vencido 31-60 dias",
+            "Vencido 61-90 dias",
+            "Vencido ha mais de 90 dias",
+        ];
+        let mut buckets: Vec<(i64, i64)> = vec![(0, 0); 5];
+        for title in self.list_titles(profile_id, None)? {
+            if !matches!(title.status.as_str(), "open" | "partial") {
+                continue;
+            }
+            let Ok(due) = chrono::NaiveDate::parse_from_str(&title.due_date, "%Y-%m-%d") else {
+                continue;
+            };
+            let days = (today - due).num_days();
+            let idx = if days <= 0 {
+                0
+            } else if days <= 30 {
+                1
+            } else if days <= 60 {
+                2
+            } else if days <= 90 {
+                3
+            } else {
+                4
+            };
+            buckets[idx].0 += 1;
+            buckets[idx].1 += (title.amount - title.paid_amount.max(0)).max(0);
+        }
+
+        let mut lines: Vec<PdfLine> = Vec::new();
+        let mut push = |segments: Vec<(f32, String)>, size: u8, bold: bool| {
+            lines.push((segments, size, bold));
+        };
+        push(vec![(40.0, "Money 2026 - Relatorio".to_string())], 18, true);
+        push(vec![(40.0, format!("Perfil: {profile_name}"))], 11, false);
+        push(vec![(40.0, format!("Gerado em {today_text}"))], 10, false);
+        push(vec![], 10, false);
+        push(
+            vec![(40.0, "Receitas e despesas por categoria".to_string())],
+            13,
+            true,
+        );
+        push(
+            vec![
+                (40.0, "Categoria".to_string()),
+                (330.0, "Tipo".to_string()),
+                (430.0, "Total".to_string()),
+            ],
+            11,
+            true,
+        );
+        if rows.is_empty() {
+            push(vec![(40.0, "Sem dados no periodo.".to_string())], 11, false);
+        }
+        for (name, kind, total) in &rows {
+            push(
+                vec![
+                    (40.0, name.clone()),
+                    (330.0, kind.clone()),
+                    (430.0, money_core::format_brl(*total)),
+                ],
+                11,
+                false,
+            );
+        }
+        push(vec![], 10, false);
+        push(vec![(40.0, "Resumo".to_string())], 13, true);
+        push(
+            vec![(
+                40.0,
+                format!("Receitas: {}", money_core::format_brl(income_total)),
+            )],
+            11,
+            false,
+        );
+        push(
+            vec![(
+                40.0,
+                format!("Despesas: {}", money_core::format_brl(expense_total)),
+            )],
+            11,
+            false,
+        );
+        push(
+            vec![(
+                40.0,
+                format!(
+                    "Resultado: {}",
+                    money_core::format_brl(income_total - expense_total)
+                ),
+            )],
+            11,
+            false,
+        );
+        push(vec![], 10, false);
+        push(
+            vec![(40.0, "Vencimentos de titulos (aging)".to_string())],
+            13,
+            true,
+        );
+        push(
+            vec![
+                (40.0, "Faixa".to_string()),
+                (260.0, "Titulos".to_string()),
+                (430.0, "Total em aberto".to_string()),
+            ],
+            11,
+            true,
+        );
+        for (i, (count, total)) in buckets.iter().enumerate() {
+            push(
+                vec![
+                    (40.0, labels[i].to_string()),
+                    (260.0, count.to_string()),
+                    (430.0, money_core::format_brl(*total)),
+                ],
+                11,
+                false,
+            );
+        }
+
+        let bytes = build_reports_pdf(&lines);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(dest, &bytes)?;
+        Ok(())
+    }
+
     /// Remove o perfil quando ele é o único perfil não pode; perfil com
     /// contas/lançamentos/títulos também é recusado (mesma regra do legado).
     /// Categorias e sessões de conciliação do perfil são apagadas junto.
@@ -5082,6 +5263,119 @@ impl Db {
     }
 }
 
+type PdfLine = (Vec<(f32, String)>, u8, bool);
+
+/// Monta um PDF A4 simples (Helvetica, texto em latin-1) a partir das
+/// linhas dos relatórios. Sem compressão; xref calculado sobre os bytes.
+fn build_reports_pdf(lines: &[PdfLine]) -> Vec<u8> {
+    fn escape_into(out: &mut Vec<u8>, text: &str) {
+        for ch in text.chars() {
+            match ch {
+                '\\' | '(' | ')' => {
+                    out.push(b'\\');
+                    out.push(ch as u8);
+                }
+                c if (c as u32) < 128 => out.push(c as u8),
+                c if (c as u32) < 256 => out.push(c as u32 as u8),
+                _ => out.push(b'?'),
+            }
+        }
+    }
+
+    let per_page = 42usize;
+    let pages: Vec<&[PdfLine]> = if lines.is_empty() {
+        vec![&[]]
+    } else {
+        lines.chunks(per_page).collect()
+    };
+    let page_count = pages.len();
+
+    let mut objects: Vec<Vec<u8>> = Vec::new();
+    // 1: Catalog, 2: Pages, 3: Helvetica, 4: Helvetica-Bold
+    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    let kids: Vec<String> = (0..page_count)
+        .map(|i| format!("{} 0 R", 5 + i * 2))
+        .collect();
+    objects.push(
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            page_count
+        )
+        .into_bytes(),
+    );
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_vec());
+
+    for (page_idx, page_lines) in pages.iter().enumerate() {
+        let mut stream: Vec<u8> = Vec::new();
+        let mut y = 792.0f32;
+        for (segments, size, bold) in page_lines.iter() {
+            if segments.is_empty() {
+                y -= 16.0;
+                continue;
+            }
+            for (x, text) in segments {
+                stream.extend_from_slice(
+                    format!(
+                        "BT /F{} {} Tf 1 0 0 1 {} {} Tm (",
+                        if *bold { 2 } else { 1 },
+                        size,
+                        *x as i32,
+                        y as i32
+                    )
+                    .as_bytes(),
+                );
+                escape_into(&mut stream, text);
+                stream.extend_from_slice(b") Tj ET\n");
+            }
+            y -= *size as f32 + 6.0;
+        }
+        stream.extend_from_slice(
+            format!(
+                "BT /F1 9 Tf 1 0 0 1 40 36 Tm (Pagina {} de {}) Tj ET\n",
+                page_idx + 1,
+                page_count
+            )
+            .as_bytes(),
+        );
+        let page_obj = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {} 0 R >>",
+            6 + page_idx * 2
+        );
+        objects.push(page_obj.into_bytes());
+        let mut content_obj = format!("<< /Length {} >>\nstream\n", stream.len()).into_bytes();
+        content_obj.extend_from_slice(&stream);
+        content_obj.extend_from_slice(b"\nendstream");
+        objects.push(content_obj);
+    }
+
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(b"%PDF-1.4\n");
+    let mut offsets: Vec<usize> = Vec::new();
+    for (i, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_pos = out.len();
+    out.extend_from_slice(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
+    out.extend_from_slice(b"0000000000 65535 f \n");
+    for offset in &offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+            objects.len() + 1,
+            xref_pos
+        )
+        .as_bytes(),
+    );
+    out
+}
+
 fn map_profile(row: &Row<'_>) -> rusqlite::Result<ProfileRow> {
     Ok(ProfileRow {
         id: row.get(0)?,
@@ -7433,6 +7727,29 @@ mod tests {
             active: true,
         };
         assert_eq!(money_core::quote_symbol(&core), "BTC-USD");
+    }
+
+    #[test]
+    fn reports_pdf_is_valid_and_contains_data() {
+        let (mut db, pid, acc_id) = setup();
+        let cats = db
+            .list_categories(Some(pid), Some(CategoryKind::Expense))
+            .unwrap();
+        let food = cats.iter().find(|c| c.name.contains("ALIMENTA")).unwrap();
+        db.create_transaction(Some(pid), &txn(acc_id, -5000, Some(food.id)))
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("money2026-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("relatorio.pdf");
+        db.export_reports_pdf(Some(pid), &dest).unwrap();
+        let bytes = std::fs::read(&dest).unwrap();
+        assert!(bytes.starts_with(b"%PDF-1.4"));
+        assert!(bytes.windows(b"ALIMENTA".len()).any(|w| w == b"ALIMENTA"));
+        assert!(bytes
+            .windows(b"Money 2026".len())
+            .any(|w| w == b"Money 2026"));
+        assert!(bytes.ends_with(b"%%EOF\n"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
