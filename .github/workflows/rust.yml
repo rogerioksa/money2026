@@ -75,7 +75,7 @@ jobs:
       - name: Android SDK + NDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-34 build-tools;34.0.0 ndk;26.3.11394342
+          packages: platform-tools platforms;android-34 build-tools;34.0.0 ndk;26.1.10909125
       - name: Rust + targets Android + Tauri CLI
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -84,7 +84,7 @@ jobs:
         run: cargo install tauri-cli --locked
       - name: Gerar projeto Android e compilar APK
         env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11394342
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.1.10909125
         run: |
           cargo tauri android init
           cargo tauri android build --apk --target aarch64
