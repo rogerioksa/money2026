@@ -92,5 +92,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: money2026-android-arm64
-          path: src-tauri/gen/android/app/build/outputs/apk/**/release/*.apk
+          path: rust/apps/money-app/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk
           if-no-files-found: error
