@@ -1299,6 +1299,198 @@ fn pay_card_invoice_with_transaction(
         .map_err(|e| e.to_string())
 }
 
+fn decimal_to_cents(text: &str) -> Option<i64> {
+    let cleaned = text.trim().replace(',', ".");
+    let (negative, body) = match cleaned.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, cleaned.strip_prefix('+').unwrap_or(cleaned.as_str())),
+    };
+    let (int_part, frac_part) = match body.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (body, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    if !int_part.chars().all(|c| c.is_ascii_digit())
+        || !frac_part.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let mut cents: i64 = int_part.parse::<i64>().unwrap_or(0) * 100;
+    let frac: String = frac_part.chars().take(2).collect();
+    if !frac.is_empty() {
+        cents += format!("{frac:0<2}").parse::<i64>().unwrap_or(0);
+    }
+    if frac_part.len() > 2 && frac_part.as_bytes()[2] >= b'5' {
+        cents += 1;
+    }
+    Some(if negative { -cents } else { cents })
+}
+
+fn fetch_quote_cents(symbol: &str) -> Result<i64, String> {
+    let url =
+        format!("https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1d");
+    let response = ureq::get(&url)
+        .set("User-Agent", "Money2026/1.1")
+        .timeout(std::time::Duration::from_secs(8))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let body = response.into_string().map_err(|e| e.to_string())?;
+    let value: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let price = value
+        .pointer("/chart/result/0/meta/regularMarketPrice")
+        .and_then(|v| v.as_number())
+        .ok_or_else(|| "resposta sem preço".to_string())?;
+    decimal_to_cents(&price.to_string()).ok_or_else(|| "preço inválido".to_string())
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QuoteUpdate {
+    pub asset_id: i64,
+    pub ticker: String,
+    pub price_cents: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QuoteFailure {
+    pub ticker: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QuoteFetchResult {
+    pub updated: Vec<QuoteUpdate>,
+    pub failed: Vec<QuoteFailure>,
+}
+
+/// Atualiza as cotações dos ativos (exceto opções, cujo preço é o prêmio
+/// manual) a partir do Yahoo Finance. O sufixo (`.SA` B3 / `-USD` cripto)
+/// é acrescentado pelo código — o usuário digita só o ticker.
+#[tauri::command]
+fn fetch_investment_quotes(
+    state: tauri::State<'_, DbState>,
+    profile_id: Option<i64>,
+) -> Result<QuoteFetchResult, String> {
+    let assets = {
+        let db = lock_db(&state)?;
+        db.list_investment_assets(profile_id, true)
+            .map_err(|e| e.to_string())?
+    };
+    let mut updated = Vec::new();
+    let mut failed = Vec::new();
+    for row in &assets {
+        if row.asset_class == "option" {
+            continue;
+        }
+        let core_asset = money_core::InvestmentAsset {
+            id: Some(row.id),
+            ticker: row.ticker.clone(),
+            asset_class: row.asset_class.clone(),
+            name: row.name.clone(),
+            indexator: row.indexator.clone(),
+            contracted_rate: row.contracted_rate.clone(),
+            current_price_cents: row.current_price_cents,
+            option_type: row.option_type.clone(),
+            underlying_ticker: row.underlying_ticker.clone(),
+            strike_price_cents: row.strike_price_cents,
+            expiry_date: row.expiry_date.clone(),
+            active: row.active,
+        };
+        let symbol = money_core::quote_symbol(&core_asset);
+        match fetch_quote_cents(&symbol) {
+            Ok(cents) if cents > 0 => {
+                lock_db(&state)?
+                    .set_asset_current_price(row.id, cents)
+                    .map_err(|e| e.to_string())?;
+                updated.push(QuoteUpdate {
+                    asset_id: row.id,
+                    ticker: row.ticker.clone(),
+                    price_cents: cents,
+                });
+            }
+            Ok(_) => failed.push(QuoteFailure {
+                ticker: row.ticker.clone(),
+                error: "preço zero/inválido".to_string(),
+            }),
+            Err(e) => failed.push(QuoteFailure {
+                ticker: row.ticker.clone(),
+                error: e,
+            }),
+        }
+    }
+    Ok(QuoteFetchResult { updated, failed })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PayoffPoint {
+    pub ticker: String,
+    pub option_type: String,
+    pub underlying: String,
+    pub strike_cents: i64,
+    pub expiry_date: String,
+    pub qty_milli: i64,
+    pub avg_premium_cents: i64,
+    pub spot_cents: Option<i64>,
+    pub spot_symbol: String,
+}
+
+/// Posições em opções (qty > 0) com spot do ativo-objeto para o gráfico de
+/// payoff da tela Início: usa a cotação cadastrada do objeto ou busca ao vivo.
+#[tauri::command]
+fn option_payoff_data(
+    state: tauri::State<'_, DbState>,
+    profile_id: Option<i64>,
+) -> Result<Vec<PayoffPoint>, String> {
+    let portfolio = {
+        let db = lock_db(&state)?;
+        db.investment_portfolio(profile_id)
+            .map_err(|e| e.to_string())?
+    };
+    let mut points = Vec::new();
+    for pos in &portfolio.positions {
+        if pos.asset_class != "option" || pos.qty_milli <= 0 {
+            continue;
+        }
+        let synthetic = money_core::InvestmentAsset {
+            id: None,
+            ticker: pos.underlying_ticker.clone(),
+            asset_class: "stock".to_string(),
+            name: String::new(),
+            indexator: "prefixado".to_string(),
+            contracted_rate: "0".to_string(),
+            current_price_cents: None,
+            option_type: String::new(),
+            underlying_ticker: String::new(),
+            strike_price_cents: 0,
+            expiry_date: String::new(),
+            active: true,
+        };
+        let spot_symbol = money_core::quote_symbol(&synthetic);
+        let mut spot = portfolio
+            .positions
+            .iter()
+            .find(|p| p.ticker.eq_ignore_ascii_case(&pos.underlying_ticker))
+            .and_then(|p| p.current_price_cents)
+            .filter(|c| *c > 0);
+        if spot.is_none() {
+            spot = fetch_quote_cents(&spot_symbol).ok().filter(|c| *c > 0);
+        }
+        points.push(PayoffPoint {
+            ticker: pos.ticker.clone(),
+            option_type: pos.option_type.clone(),
+            underlying: pos.underlying_ticker.clone(),
+            strike_cents: pos.strike_price_cents,
+            expiry_date: pos.expiry_date.clone(),
+            qty_milli: pos.qty_milli,
+            avg_premium_cents: (pos.avg_cost_milli_cents + 500) / 1000,
+            spot_cents: spot,
+            spot_symbol,
+        });
+    }
+    Ok(points)
+}
+
 #[tauri::command]
 fn create_investment_asset(
     state: tauri::State<'_, DbState>,
@@ -1506,6 +1698,8 @@ pub fn run() {
             list_investment_events,
             delete_investment_event,
             investment_portfolio,
+            fetch_investment_quotes,
+            option_payoff_data,
             set_budget,
             set_annual_budget,
             budget_report,

@@ -36,6 +36,7 @@ const state = {
   // Cartões / investimentos / planejamento
   cardInvoices: [],
   cardFilter: "",
+  payoffPoints: [],
   investmentAssets: [],
   portfolio: null,
   selectedAssetId: null,
@@ -458,6 +459,7 @@ async function loadAll() {
   renderReports();
   await loadCards();
   await loadInvestments();
+  await loadPayoffChart();
   await loadBudgetReport();
 }
 
@@ -2255,6 +2257,192 @@ const EVENT_TYPE_LABELS = {
   expire: "Vencimento",
 };
 
+/* ================= gráfico de payoff das opções (Início) ================= */
+
+let payoffHidden = new Set();
+
+async function loadPayoffChart() {
+  try {
+    state.payoffPoints = await call("option_payoff_data", { profileId: state.profileId });
+  } catch {
+    state.payoffPoints = [];
+  }
+  renderPayoffChart();
+}
+
+function payoffAt(point, spotCents) {
+  const intrinsic =
+    point.option_type === "put"
+      ? Math.max(point.strike_cents - spotCents, 0)
+      : Math.max(spotCents - point.strike_cents, 0);
+  return (intrinsic - point.avg_premium_cents) * (point.qty_milli / 1000);
+}
+
+function renderPayoffChart(hoverSpot = null) {
+  const panel = $("#payoff-panel");
+  const canvas = $("#payoff-chart");
+  if (!panel || !canvas) return;
+  const points = state.payoffPoints || [];
+  if (!points.length) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  const colors = ["#2f9e77", "#d6455b", "#3d7bd6", "#e8a13a", "#9b59d6", "#19b3b1", "#e06ba8", "#7ac74f"];
+  const series = points.map((p, i) => ({
+    ...p,
+    color: colors[i % colors.length],
+    spot: p.spot_cents ?? p.strike_cents,
+  }));
+  const visible = series.filter((s) => !payoffHidden.has(s.ticker));
+
+  const legend = $("#payoff-legend");
+  if (legend) {
+    legend.innerHTML = "";
+    for (const s of series) {
+      const btn = el("button", `btn-link payoff-legend-item${payoffHidden.has(s.ticker) ? " danger" : ""}`, "");
+      const dot = el("span", "", "● ");
+      dot.style.color = s.color;
+      btn.appendChild(dot);
+      btn.appendChild(
+        document.createTextNode(
+          `${s.ticker} ${s.option_type.toUpperCase()} ${s.underlying} · strike ${fmtMoney(s.strike_cents)} · venc ${fmtDateBR(s.expiry_date)}${payoffHidden.has(s.ticker) ? " (oculto)" : ""}`,
+        ),
+      );
+      btn.addEventListener("click", () => {
+        if (payoffHidden.has(s.ticker)) payoffHidden.delete(s.ticker);
+        else payoffHidden.add(s.ticker);
+        renderPayoffChart();
+      });
+      legend.appendChild(btn);
+    }
+  }
+
+  let minSpot = Infinity;
+  let maxSpot = 0;
+  for (const s of series) {
+    minSpot = Math.min(minSpot, s.strike_cents * 0.5, s.spot * 0.7);
+    maxSpot = Math.max(maxSpot, s.strike_cents * 1.5, s.spot * 1.3);
+  }
+  if (!Number.isFinite(minSpot) || maxSpot <= minSpot) {
+    minSpot = 0;
+    maxSpot = 10000;
+  }
+  const N = 120;
+  let minY = 0;
+  let maxY = 0;
+  const sampled = visible.map((s) => {
+    const pts = [];
+    for (let i = 0; i <= N; i++) {
+      const x = minSpot + ((maxSpot - minSpot) * i) / N;
+      const y = payoffAt(s, x);
+      pts.push([x, y]);
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    return { s, pts };
+  });
+  const pad = (maxY - minY) * 0.12 || 10000;
+  minY -= pad;
+  maxY += pad;
+
+  const cssW = canvas.clientWidth || 800;
+  const cssH = 260;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  const L = 76;
+  const R = 14;
+  const T = 14;
+  const B = 30;
+  const W = cssW - L - R;
+  const H = cssH - T - B;
+  const X = (v) => L + ((v - minSpot) / (maxSpot - minSpot)) * W;
+  const Y = (v) => T + ((maxY - v) / (maxY - minY)) * H;
+  ctx.font = "11px sans-serif";
+
+  // Grade horizontal + zero em destaque.
+  for (let i = 0; i <= 4; i++) {
+    const val = minY + ((maxY - minY) * i) / 4;
+    ctx.strokeStyle = val === 0 ? "rgba(140,160,140,0.9)" : "rgba(140,160,140,0.35)";
+    ctx.lineWidth = val === 0 ? 1.4 : 1;
+    ctx.beginPath();
+    ctx.moveTo(L, Y(val));
+    ctx.lineTo(L + W, Y(val));
+    ctx.stroke();
+    ctx.fillStyle = "#7d927d";
+    ctx.fillText(fmtBRL(Math.round(val)), 6, Y(val) + 4);
+  }
+  // Strikes (tracejado).
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = "rgba(140,160,140,0.55)";
+  for (const strike of [...new Set(visible.map((s) => s.strike_cents))]) {
+    ctx.beginPath();
+    ctx.moveTo(X(strike), T);
+    ctx.lineTo(X(strike), T + H);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  // Curvas.
+  for (const { s, pts } of sampled) {
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => {
+      if (i === 0) ctx.moveTo(X(x), Y(y));
+      else ctx.lineTo(X(x), Y(y));
+    });
+    ctx.stroke();
+  }
+  const drawDot = (x, y, color) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(X(x), Y(y), 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  for (const s of visible) drawDot(s.spot, payoffAt(s, s.spot), s.color);
+  if (hoverSpot !== null && hoverSpot >= minSpot && hoverSpot <= maxSpot) {
+    ctx.strokeStyle = "rgba(230,239,226,0.65)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(X(hoverSpot), T);
+    ctx.lineTo(X(hoverSpot), T + H);
+    ctx.stroke();
+    for (const s of visible) drawDot(hoverSpot, payoffAt(s, hoverSpot), s.color);
+  }
+  ctx.fillStyle = "#7d927d";
+  ctx.fillText(fmtBRL(Math.round(minSpot)), L, cssH - 8);
+  const maxLabel = fmtBRL(Math.round(maxSpot));
+  ctx.fillText(maxLabel, L + W - ctx.measureText(maxLabel).width, cssH - 8);
+
+  canvas.onmousemove = (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    if (x < L || x > L + W) {
+      const tip = $("#payoff-tooltip");
+      if (tip) tip.textContent = "";
+      return;
+    }
+    const spot = minSpot + ((x - L) / W) * (maxSpot - minSpot);
+    renderPayoffChart(spot);
+    const tip = $("#payoff-tooltip");
+    if (tip) {
+      tip.textContent =
+        `${fmtMoney(Math.round(spot))} · ` +
+        visible.map((s) => `${s.ticker}: ${fmtMoney(Math.round(payoffAt(s, spot)))}`).join(" · ");
+    }
+  };
+  canvas.onmouseleave = () => {
+    const tip = $("#payoff-tooltip");
+    if (tip) tip.textContent = "";
+    renderPayoffChart();
+  };
+}
+
 async function loadInvestments() {
   try {
     state.portfolio = await call("investment_portfolio", { profileId: state.profileId });
@@ -2547,6 +2735,26 @@ function renderInvestmentEvents() {
     body.appendChild(tr);
   }
 }
+
+$("#inv-fetch-quotes")?.addEventListener("click", async (ev) => {
+  const btn = ev.currentTarget;
+  const status = $("#inv-fetch-status");
+  btn.disabled = true;
+  if (status) status.textContent = "Buscando cotações no Yahoo Finance…";
+  try {
+    const result = await call("fetch_investment_quotes", { profileId: state.profileId });
+    const failedText = result.failed.length
+      ? ` · falhas: ${result.failed.map((f) => `${f.ticker} (${f.error})`).join(", ")}`
+      : "";
+    message(`Cotações atualizadas: ${result.updated.length}${failedText}.`);
+    if (status) status.textContent = `${result.updated.length} atualizada(s)${failedText}.`;
+    await loadInvestments();
+  } catch (err) {
+    message(String(err), true);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 $("#investment-event-form")?.addEventListener("submit", async (ev) => {
   ev.preventDefault();

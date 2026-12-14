@@ -82,6 +82,13 @@
                 <button type="button" class="btn-link" data-goto="extrato">Abrir extrato</button></div>
               <ul id="future-list" class="simple-list"></ul>
             </div>
+            <div class="panel hidden" id="payoff-panel">
+              <div class="panel-head"><h2>Payoff das opções</h2>
+                <span class="section-caption">Resultado no vencimento por posição (prêmio já descontado) — passe o mouse para explorar</span></div>
+              <canvas id="payoff-chart" height="260"></canvas>
+              <div id="payoff-legend" class="section-caption"></div>
+              <p id="payoff-tooltip" class="section-caption"></p>
+            </div>
           </section>
 
           <!-- ======== EXTRATO (lista em cima com rolagem própria; lançamento no rodapé) ======== -->
@@ -1009,6 +1016,10 @@
 
             <div class="panel">
               <h2>Posições</h2>
+              <div class="form-actions">
+                <button type="button" class="btn" id="inv-fetch-quotes">Atualizar cotações (Yahoo Finance)</button>
+                <span id="inv-fetch-status" class="section-caption"></span>
+              </div>
               <div class="table-wrap">
                 <table class="register">
                   <thead><tr><th>Ativo</th><th>Classe</th><th class="num">Qtd.</th><th class="num">Preço médio</th><th class="num">Custo</th><th class="num">Mercado</th><th class="num">Não realizado</th><th class="num">Realizado</th><th class="num">Renda</th><th></th></tr></thead>

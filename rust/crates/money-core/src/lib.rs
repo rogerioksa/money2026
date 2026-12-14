@@ -44,7 +44,9 @@ pub use error::{CoreError, CoreResult};
 pub use importer::{
     parse_csv, parse_ofx, parse_pasted_text, parse_qif, parse_statement, ImportedTransaction,
 };
-pub use invest::{compute_position, InvestmentAsset, InvestmentEvent, InvestmentLot, Position};
+pub use invest::{
+    compute_position, quote_symbol, InvestmentAsset, InvestmentEvent, InvestmentLot, Position,
+};
 pub use money::{format_brl, format_brl_with_symbol, parse_brl};
 pub use nfe::{
     access_key_check_digit, nfe_warnings, parse_nfe_xml, validate_access_key, NfeData,

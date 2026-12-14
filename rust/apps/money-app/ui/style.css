@@ -216,6 +216,8 @@ textarea {
 }
 .shortcuts-table td:first-child { white-space: nowrap; font-weight: 600; }
 .auth-panel { max-width: 380px; }
+#payoff-chart { width: 100%; height: 260px; display: block; cursor: crosshair; }
+.payoff-legend-item { margin-right: 0.8rem; }
 kbd {
   font-family: inherit; font-size: 0.82em; background: #e8e4d4; border: 1px solid #b9bfa5;
   border-bottom-width: 2px; border-radius: 3px; padding: 0.05rem 0.35rem;

@@ -137,6 +137,31 @@ fn valid_decimal_rate(text: &str) -> bool {
     seen_digit
 }
 
+/// Símbolo para busca de cotação (Yahoo Finance) a partir do ticker digitado
+/// **sem sufixo**: B3 ganha `.SA` (PETR4 → PETR4.SA), cripto ganha `-USD`
+/// (BTC → BTC-USD). Ticker já com sufixo (`.` ou `-`) é usado como está;
+/// opções usam o ativo-objeto com `.SA` (cotação do objeto, p/ payoff).
+pub fn quote_symbol(asset: &InvestmentAsset) -> String {
+    let ticker = asset.ticker.trim().to_uppercase();
+    if asset.asset_class == "option" {
+        let underlying = asset.underlying_ticker.trim().to_uppercase();
+        if underlying.is_empty() {
+            return ticker;
+        }
+        if underlying.contains('.') || underlying.contains('-') {
+            return underlying;
+        }
+        return format!("{underlying}.SA");
+    }
+    if ticker.contains('.') || ticker.contains('-') {
+        return ticker;
+    }
+    if asset.asset_class == "crypto" {
+        return format!("{ticker}-USD");
+    }
+    format!("{ticker}.SA")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvestmentEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -537,6 +562,28 @@ mod tests {
         let stock = asset("stock");
         let bad = vec![ev(1, "2026-12-18", "expire", 0, 0, 0)];
         assert!(compute_position(&stock, &bad).is_err());
+    }
+
+    #[test]
+    fn quote_symbol_appends_suffixes_automatically() {
+        let mut a = asset("stock");
+        a.ticker = "PETR4".to_string();
+        assert_eq!(quote_symbol(&a), "PETR4.SA");
+        a.ticker = "PETR4.SA".to_string();
+        assert_eq!(quote_symbol(&a), "PETR4.SA");
+        a.ticker = "AAPL".to_string();
+        assert_eq!(quote_symbol(&a), "AAPL.SA"); // B3 por padrao
+
+        let mut btc = asset("crypto");
+        btc.ticker = "BTC".to_string();
+        assert_eq!(quote_symbol(&btc), "BTC-USD");
+        btc.ticker = "BTC-USD".to_string();
+        assert_eq!(quote_symbol(&btc), "BTC-USD");
+
+        let mut opt = asset("option");
+        opt.ticker = "PETR4C450".to_string();
+        opt.underlying_ticker = "PETR4".to_string();
+        assert_eq!(quote_symbol(&opt), "PETR4.SA");
     }
 
     #[test]

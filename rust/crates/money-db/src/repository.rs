@@ -3058,6 +3058,20 @@ impl Db {
         self.get_investment_asset(asset_id)
     }
 
+    pub fn set_asset_current_price(&self, asset_id: i64, price_cents: i64) -> DbResult<()> {
+        if price_cents < 0 {
+            return Err(DbError::Business(
+                "cotação não pode ser negativa".to_string(),
+            ));
+        }
+        self.get_investment_asset(asset_id)?;
+        self.conn.execute(
+            "UPDATE investment_assets SET current_price = ?1 WHERE id = ?2",
+            params![price_cents, asset_id],
+        )?;
+        Ok(())
+    }
+
     pub fn delete_investment_asset(&self, asset_id: i64) -> DbResult<()> {
         self.get_investment_asset(asset_id)?;
         let events: i64 = self.conn.query_row(
@@ -7356,6 +7370,69 @@ mod tests {
             db.card_invoice_summary(inv3).unwrap().remaining_amount,
             3333
         );
+    }
+
+    #[test]
+    fn set_current_price_updates_market_value() {
+        let (db, pid, _) = setup();
+        let asset = db
+            .create_investment_asset(
+                Some(pid),
+                &money_core::InvestmentAsset {
+                    id: None,
+                    ticker: "BTC".to_string(),
+                    asset_class: "crypto".to_string(),
+                    name: "Bitcoin".to_string(),
+                    indexator: "prefixado".to_string(),
+                    contracted_rate: "0".to_string(),
+                    current_price_cents: None,
+                    option_type: String::new(),
+                    underlying_ticker: String::new(),
+                    strike_price_cents: 0,
+                    expiry_date: String::new(),
+                    active: true,
+                },
+            )
+            .unwrap();
+        db.create_investment_event(
+            Some(pid),
+            &money_core::InvestmentEvent {
+                id: None,
+                asset_id: asset.id,
+                date: IsoDate::parse("2026-11-10").unwrap(),
+                event_type: "buy".to_string(),
+                qty_milli: 500,
+                unit_price_cents: 50_000_000,
+                amount_cents: 0,
+                external_id: String::new(),
+                notes: String::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            db.investment_position(asset.id).unwrap().market_value_cents,
+            None
+        );
+        db.set_asset_current_price(asset.id, 60_000_000).unwrap();
+        let pos = db.investment_position(asset.id).unwrap();
+        assert_eq!(pos.market_value_cents, Some(30_000_000));
+
+        // Simbolo de cotacao: cripto sem sufixo digitado ganha -USD.
+        let core = money_core::InvestmentAsset {
+            id: None,
+            ticker: "BTC".to_string(),
+            asset_class: "crypto".to_string(),
+            name: String::new(),
+            indexator: "prefixado".to_string(),
+            contracted_rate: "0".to_string(),
+            current_price_cents: None,
+            option_type: String::new(),
+            underlying_ticker: String::new(),
+            strike_price_cents: 0,
+            expiry_date: String::new(),
+            active: true,
+        };
+        assert_eq!(money_core::quote_symbol(&core), "BTC-USD");
     }
 
     #[test]
