@@ -86,9 +86,8 @@ pub fn init_schema(conn: &Connection) -> DbResult<()> {
         );
         CREATE INDEX IF NOT EXISTS ix_transactions_profile_description
             ON transactions(profile_id, description);
-        CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_external_id
-            ON transactions(profile_id, account_id, external_id)
-            WHERE external_id <> '';
+        -- O índice único de external_id é criado DEPOIS do add_column_if_missing
+        -- abaixo (bancos legados ainda não têm a coluna).
         CREATE TABLE IF NOT EXISTS splits (
             id INTEGER PRIMARY KEY,
             transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
@@ -331,6 +330,30 @@ pub fn init_schema(conn: &Connection) -> DbResult<()> {
         "updated_at",
         "VARCHAR(19) NOT NULL DEFAULT ''",
     )?;
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_external_id
+            ON transactions(profile_id, account_id, external_id)
+            WHERE external_id <> '';",
+    )?;
+    // Bancos muito antigos (ex.: cópias Python pré-v10) podem não ter as
+    // colunas operacionais de transactions/splits usadas nas consultas.
+    for (table, col, defn) in [
+        (
+            "transactions",
+            "reconciled_at",
+            "VARCHAR(19) NOT NULL DEFAULT ''",
+        ),
+        (
+            "transactions",
+            "reconcile_session_id",
+            "INTEGER REFERENCES reconcile_sessions(id)",
+        ),
+        ("transactions", "cost_center_id", "INTEGER"),
+        ("transactions", "title_id", "INTEGER"),
+        ("splits", "cost_center_id", "INTEGER"),
+    ] {
+        add_column_if_missing(conn, table, col, defn)?;
+    }
     add_column_if_missing(
         conn,
         "titles",

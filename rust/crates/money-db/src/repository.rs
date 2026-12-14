@@ -7782,6 +7782,92 @@ mod tests {
     }
 
     #[test]
+    fn legacy_db_without_external_id_opens_and_migrates() {
+        // Bancos legados (user_version < 10) não têm transactions.external_id
+        // nem updated_at: Db::open deve adicionar as colunas ANTES de criar
+        // o índice único, sem perder os dados existentes.
+        let dir = std::env::temp_dir().join(format!(
+            "money2026-legacy-old-schema-{}-{}",
+            std::process::id(),
+            Local::now().format("%Y%m%d%H%M%S")
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("money99.sqlite");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "PRAGMA user_version = 5;
+                 CREATE TABLE profiles (
+                     id INTEGER PRIMARY KEY,
+                     name VARCHAR(120) NOT NULL,
+                     kind VARCHAR(20) NOT NULL DEFAULT 'personal',
+                     cnpj VARCHAR(20) NOT NULL DEFAULT '',
+                     legal_name VARCHAR(200) NOT NULL DEFAULT '',
+                     trade_name VARCHAR(200) NOT NULL DEFAULT '',
+                     opened_on VARCHAR(10) NOT NULL DEFAULT '',
+                     annual_limit INTEGER NOT NULL DEFAULT 0,
+                     activity VARCHAR(20) NOT NULL DEFAULT 'servicos',
+                     active BOOLEAN NOT NULL DEFAULT 1
+                 );
+                 CREATE TABLE accounts (
+                     id INTEGER PRIMARY KEY,
+                     profile_id INTEGER REFERENCES profiles(id),
+                     name VARCHAR(120) NOT NULL,
+                     type VARCHAR(20) NOT NULL DEFAULT 'bank',
+                     initial_balance INTEGER NOT NULL DEFAULT 0,
+                     active BOOLEAN NOT NULL DEFAULT 1,
+                     credit_limit INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE TABLE categories (
+                     id INTEGER PRIMARY KEY,
+                     profile_id INTEGER REFERENCES profiles(id),
+                     name VARCHAR(120) NOT NULL,
+                     kind VARCHAR(10) NOT NULL,
+                     parent_id INTEGER REFERENCES categories(id)
+                 );
+                 CREATE TABLE transactions (
+                     id INTEGER PRIMARY KEY,
+                     profile_id INTEGER REFERENCES profiles(id),
+                     date VARCHAR(10) NOT NULL,
+                     description VARCHAR(240) NOT NULL DEFAULT '',
+                     account_id INTEGER NOT NULL REFERENCES accounts(id),
+                     amount INTEGER NOT NULL,
+                     category_id INTEGER REFERENCES categories(id),
+                     transfer_account_id INTEGER REFERENCES accounts(id),
+                     notes TEXT NOT NULL DEFAULT '',
+                     reconciled BOOLEAN NOT NULL DEFAULT 0,
+                     doc_issued BOOLEAN NOT NULL DEFAULT 0
+                 );
+                 CREATE TABLE splits (
+                     id INTEGER PRIMARY KEY,
+                     transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+                     category_id INTEGER NOT NULL REFERENCES categories(id),
+                     amount INTEGER NOT NULL
+                 );
+                 INSERT INTO profiles (id, name, kind) VALUES (1, 'PESSOAL', 'personal');
+                 INSERT INTO accounts (id, profile_id, name) VALUES (1, 1, 'Conta legada');
+                 INSERT INTO transactions (id, profile_id, date, description, account_id, amount)
+                 VALUES (1, 1, '2026-01-15', 'Lancamento legado', 1, -12345);",
+            )
+            .unwrap();
+        }
+        let db = Db::open(path.to_str().unwrap()).unwrap();
+        let profiles = db.list_profiles().unwrap();
+        assert_eq!(profiles.len(), 1);
+        let txns = db
+            .list_transactions(Some(profiles[0].id), None, None, None)
+            .unwrap();
+        assert_eq!(txns.len(), 1);
+        assert_eq!(txns[0].amount, -12_345);
+        let uv: i64 = db
+            .connection()
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(uv, crate::SCHEMA_VERSION);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn external_id_uniqueness() {
         let (mut db, pid, acc_id) = setup();
         let mut first = txn(acc_id, -1_000, None);
