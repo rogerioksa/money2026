@@ -361,56 +361,209 @@ fn parse_pasted_date(raw: &str) -> ParseResult<IsoDate> {
     make_date(year, month, day)
 }
 
-pub fn parse_pasted_text(content: &str) -> ParseResult<Vec<ImportedTransaction>> {
-    let mut rows = Vec::new();
+fn find_short_date_pattern(text: &str) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i + 4 < bytes.len() {
+        if bytes[i].is_ascii_digit()
+            && bytes[i + 1].is_ascii_digit()
+            && (bytes[i + 2] == b'/' || bytes[i + 2] == b'.' || bytes[i + 2] == b'-')
+            && bytes[i + 3].is_ascii_digit()
+            && bytes[i + 4].is_ascii_digit()
+        {
+            // Não é prefixo de uma data completa DD/MM/AAAA.
+            let after_ok = i + 5 >= bytes.len() || !bytes[i + 5].is_ascii_digit();
+            let sep_after = i + 5 < bytes.len()
+                && (bytes[i + 5] == b'/' || bytes[i + 5] == b'.' || bytes[i + 5] == b'-');
+            if after_ok && !sep_after {
+                return Some((i, i + 5));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_short_pasted_date(raw: &str, reference_year: i32) -> Option<IsoDate> {
+    let parts: Vec<&str> = raw.split(['/', '.', '-']).collect();
+    if parts.len() != 2 {
+        return None;
+    }
+    let mut day: u32 = parts[0].parse().ok()?;
+    let mut month: u32 = parts[1].parse().ok()?;
+    if !(1..=12).contains(&month) {
+        std::mem::swap(&mut day, &mut month);
+    }
+    IsoDate::new(reference_year, month, day).ok()
+}
+
+fn is_pasted_noise_line(lower: &str) -> bool {
+    // Cabeçalhos de tabela e rodapés/totais de fatura não são lançamentos.
+    lower.starts_with("data")
+        || lower.starts_with("descri")
+        || lower.starts_with("valor")
+        || lower.starts_with("saldo")
+        || lower.starts_with("compra")
+        || lower.starts_with("parcelamento")
+        || lower.starts_with("pagamento")
+        || lower.starts_with("despesas")
+        || lower.starts_with("lançamentos no cartão")
+        || lower.starts_with("lancamentos no cartao")
+        || lower.starts_with("total")
+        || lower.starts_with("valor total")
+        || lower.starts_with("próxima fatura")
+        || lower.starts_with("proxima fatura")
+        || lower.starts_with("demais faturas")
+        || lower.starts_with("com pras parceladas")
+        || lower.starts_with("compras parceladas")
+}
+
+fn compact_spaces(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_installment_token(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    bytes.len() == 5
+        && bytes[0].is_ascii_digit()
+        && bytes[1].is_ascii_digit()
+        && bytes[2] == b'/'
+        && bytes[3].is_ascii_digit()
+        && bytes[4].is_ascii_digit()
+}
+
+fn clean_pasted_description(raw: &str) -> String {
+    // Remove marcador de ícone copiado junto e o separador antes do valor.
+    let mut text = raw
+        .trim()
+        .trim_start_matches(['\u{1f4c4}', '\u{1f4cb}', '\u{feff}'])
+        .trim()
+        .trim_end_matches('-')
+        .trim()
+        .to_string();
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    if tokens.len() >= 2 && is_installment_token(tokens[0]) {
+        text = tokens[1..].join(" ");
+    }
+    compact_spaces(&text)
+}
+
+/// Ano usado para datas curtas (`DD/MM`) de faturas de cartão.
+pub fn pasted_reference_year(content: &str, fallback_year: i32) -> i32 {
+    find_date_pattern(content)
+        .and_then(|(_, _, parts)| parts[2].parse::<i32>().ok())
+        .unwrap_or(fallback_year)
+}
+
+pub fn parse_pasted_text_with_year(
+    content: &str,
+    fallback_year: i32,
+) -> ParseResult<Vec<ImportedTransaction>> {
+    let explicit_year = pasted_reference_year(content, fallback_year);
+    let mut rows: Vec<ImportedTransaction> = Vec::new();
+
     for raw_line in content.lines() {
-        let line: String = raw_line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = compact_spaces(raw_line);
         if line.is_empty() {
             continue;
         }
         let lower = line.to_lowercase();
-        if lower.starts_with("data")
-            || lower.starts_with("descri")
-            || lower.starts_with("valor")
-            || lower.starts_with("saldo")
-        {
+        if is_pasted_noise_line(&lower) {
             continue;
         }
-        let Some((d_start, d_end, _)) = find_date_pattern(&line) else {
+
+        let full_date = find_date_pattern(&line);
+        let short_date = if full_date.is_none() {
+            find_short_date_pattern(&line)
+        } else {
+            None
+        };
+
+        let (date, body_start, is_short) = if let Some((s, e, _)) = full_date {
+            (parse_pasted_date(&line[s..e])?, e, false)
+        } else if let Some((s, e)) = short_date {
+            let Some(d) = parse_short_pasted_date(&line[s..e], explicit_year) else {
+                continue;
+            };
+            (d, e, true)
+        } else {
+            // Continuação da descrição em linha seguinte (fatura em 2 linhas).
+            if find_br_amount(&line).is_none() {
+                if let Some(last) = rows.last_mut() {
+                    let cleaned = clean_pasted_description(&line);
+                    if !cleaned.is_empty()
+                        && !is_pasted_noise_line(&cleaned.to_lowercase())
+                        && !last.description.contains(cleaned.to_uppercase().as_str())
+                    {
+                        last.description = format!("{} {}", last.description, cleaned)
+                            .trim()
+                            .to_uppercase();
+                    }
+                }
+            }
             continue;
         };
-        let date = parse_pasted_date(&line[d_start..d_end])?;
-        let body = &line[d_end..];
+
+        let body = &line[body_start..];
         let Some((a_start, a_end, amount)) = find_br_amount(body) else {
             continue;
         };
-        let before = norm(body[..a_start].trim().trim_end_matches('-').trim());
-        if before.is_empty() {
+
+        let before = clean_pasted_description(&body[..a_start]);
+        let after = clean_pasted_description(&body[a_end..]);
+        if before.is_empty() && after.is_empty() {
             continue;
         }
-        let mut after = norm(body[a_end..].trim());
-        // Remove um eventual saldo ao final da linha (segundo valor monetário).
-        if let Some((s, e, _)) = find_br_amount(&after.clone()) {
-            if s == 0 {
-                after = norm(after[e..].trim());
+
+        // Bancário: descrição antes do valor, complemento depois.
+        // Fatura: valor ao final, descrição antes (parcelamento entre eles
+        // é mantido no texto, ex.: "AUTO PECAS M E V LTDA 02/02").
+        let mut description = if !before.is_empty() {
+            before.clone()
+        } else {
+            after.clone()
+        };
+        if !before.is_empty() && !after.is_empty() {
+            let mut rest = after.clone();
+            if let Some((s, e, _)) = find_br_amount(&rest.clone()) {
+                if s == 0 {
+                    rest = clean_pasted_description(&rest[e..]);
+                }
             }
+            if !rest.is_empty() && !description.contains(&rest) {
+                description = format!("{description} {rest}").trim().to_string();
+            }
+            description = compact_spaces(&description);
         }
-        let mut description = before.clone();
-        if !after.is_empty() && !description.contains(&after) {
-            description = format!("{description} {after}").trim().to_string();
+        if description.is_empty() {
+            description = "LANÇAMENTO".to_string();
         }
+
+        // Faturas de cartão: despesas com data curta vêm sem sinal e são
+        // saídas da conta/cartão importado; pagamentos já vêm negativos.
+        let signed_amount = if is_short && amount > 0 {
+            -amount
+        } else {
+            amount
+        };
+
         rows.push(ImportedTransaction {
             date,
-            amount,
-            description,
+            amount: signed_amount,
+            description: norm(&description),
             external_id: String::new(),
             raw_category: String::new(),
         });
     }
+
     if rows.is_empty() {
         return Err("formato de texto colado não reconhecido".to_string());
     }
     Ok(rows)
+}
+
+pub fn parse_pasted_text(content: &str) -> ParseResult<Vec<ImportedTransaction>> {
+    parse_pasted_text_with_year(content, 2000)
 }
 
 // ---------- CSV ----------
@@ -613,7 +766,11 @@ pub fn parse_csv(content: &str) -> ParseResult<Vec<ImportedTransaction>> {
 
 // ---------- dispatch ----------
 
-pub fn parse_statement(content: &str, filename: &str) -> ParseResult<Vec<ImportedTransaction>> {
+pub fn parse_statement_with_year(
+    content: &str,
+    filename: &str,
+    fallback_year: i32,
+) -> ParseResult<Vec<ImportedTransaction>> {
     let head: String = content.chars().take(200).collect::<String>().to_uppercase();
     let lower_name = filename.to_lowercase();
     let first_line = content.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
@@ -630,10 +787,14 @@ pub fn parse_statement(content: &str, filename: &str) -> ParseResult<Vec<Importe
     if lower_name.ends_with(".csv") || first_line.contains(';') {
         return parse_csv(content);
     }
-    if contains_date_pattern(content) {
-        return parse_pasted_text(content);
+    if contains_date_pattern(content) || find_short_date_pattern(content).is_some() {
+        return parse_pasted_text_with_year(content, fallback_year);
     }
     Err("formato não reconhecido (esperado QIF, OFX, CSV ou texto colado)".to_string())
+}
+
+pub fn parse_statement(content: &str, filename: &str) -> ParseResult<Vec<ImportedTransaction>> {
+    parse_statement_with_year(content, filename, 2000)
 }
 
 #[cfg(test)]
@@ -673,6 +834,55 @@ mod tests {
         assert_eq!(txns[0].amount, -4_942);
         assert_eq!(txns[0].description, "PIX ENVIADO CAIXA ECONOMICA FEDER");
         assert_eq!(txns[1].amount, 116_560);
+    }
+
+    #[test]
+    fn parses_card_invoice_pasted_variants() {
+        // Variante 1 (Santander): data curta, parcela NN/NN e despesas sem sinal.
+        let santander = "Pagamento e Demais Créditos\n\
+            Compra Data Descrição Parcela R$ US$\n\
+            10/01 PAGAMENTO DE FATURA-INTERNET -1.305,12\n\
+            Parcelamentos\n\
+            Compra Data Descrição Parcela R$ US$\n\
+            20/12 AUTO PECAS M E V LTDA 02/02 161,43\n\
+            24/01 MP *JULIACARSUPERT 01/02 140,00\n\
+            Despesas\n\
+            Compra Data Descrição Parcela R$ US$\n\
+            08/01 55 587.71 MICHELLE APA 26,00\n\
+            10/01 MINI MERCADO UETI LTDA 41,43\n\
+            20/01 55 587.71 MICHELLE APA 50,00\n\
+            31/01 SUPERGASBRAS MACIEL 224,00\n\
+            VALOR TOTAL 911,10 0,00\n";
+        let txns = parse_pasted_text_with_year(santander, 2026).unwrap();
+        assert_eq!(txns.len(), 7);
+        assert_eq!(txns[0].date.to_string(), "2026-01-10");
+        assert_eq!(txns[0].amount, -130_512);
+        assert_eq!(txns[1].description, "AUTO PECAS M E V LTDA 02/02");
+        assert_eq!(txns[1].amount, -16_143);
+        assert_eq!(txns[2].amount, -14_000);
+        assert_eq!(txns[3].amount, -2_600);
+        assert_eq!(txns[6].date.to_string(), "2026-01-31");
+
+        // Variante 2 (Itaú): descrição quebrada em duas linhas + rodapés.
+        let itau = "DATA ESTABELECIMENTO VALOR EM R$\n\
+            11/01 GRAN CENTRO UN 01/04 134,84\n\
+            educacao CURITIBA\n\
+            Lançamentos no cartão 134,84\n\
+            Total dos lançamentos atuais 134,84\n\
+            Compras parceladas - próximas faturas\n\
+            DATA ESTABELECIMENTO VALOR EM R$\n\
+            11/01 GRAN CENTRO UN 02/04 134,83\n\
+            Próxima fatura 134,83\n\
+            Demais faturas 269,66\n\
+            Total para próximas faturas 404,49\n";
+        let txns = parse_pasted_text_with_year(itau, 2026).unwrap();
+        assert_eq!(txns.len(), 2);
+        assert_eq!(
+            txns[0].description,
+            "GRAN CENTRO UN 01/04 EDUCACAO CURITIBA"
+        );
+        assert_eq!(txns[0].amount, -13_484);
+        assert_eq!(txns[1].amount, -13_483);
     }
 
     #[test]

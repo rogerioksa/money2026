@@ -1751,11 +1751,31 @@ function renderImportPreview(transactions) {
   });
 }
 
-function clearImportPreview() {
+function clearImportPreview(clearForm = false) {
   state.pendingImport = [];
   $("#import-preview")?.classList.add("hidden");
   const body = $("#import-body");
   if (body) body.innerHTML = "";
+  const summary = $("#import-summary");
+  if (summary) summary.textContent = "";
+  if (clearForm) {
+    // Remove o arquivo/texto do formulário para a próxima importação não
+    // reutilizar o conteúdo anterior em cache (input file/text).
+    // form.reset() não basta: restaura o valor inicial do HTML, mas o
+    // texto digitado/colado foi definido direto em .value.
+    const form = $("#import-form");
+    if (form) {
+      const accountId =
+        document.querySelector('#import-form [name="account_id"]')?.value || "";
+      form.reset();
+      const account = document.querySelector('#import-form [name="account_id"]');
+      if (account && accountId) account.value = accountId;
+      const file = document.querySelector('#import-form [name="file"]');
+      if (file) file.value = "";
+      const content = document.querySelector('#import-form [name="content"]');
+      if (content) content.value = "";
+    }
+  }
 }
 
 document.querySelector('#import-form [name="file"]')?.addEventListener("change", async (ev) => {
@@ -1804,7 +1824,7 @@ $("#import-form")?.addEventListener("submit", async (ev) => {
 });
 
 $("#import-cancel")?.addEventListener("click", () => {
-  clearImportPreview();
+  clearImportPreview(true);
   message("Pré-visualização limpa.");
 });
 
@@ -1828,6 +1848,7 @@ $("#import-commit")?.addEventListener("click", async () => {
     });
   if (!items.length) {
     message("Nada novo para importar.", true);
+    clearImportPreview(true);
     return;
   }
   try {
@@ -1837,7 +1858,7 @@ $("#import-commit")?.addEventListener("click", async () => {
       items,
     });
     message(`Importação concluída: ${result.imported} importado(s), ${result.skipped} ignorado(s).`);
-    clearImportPreview();
+    clearImportPreview(true);
     await loadAll();
     showView("extrato");
   } catch (err) {
@@ -3075,6 +3096,32 @@ async function loadBackups() {
     body.appendChild(tr);
   }
 }
+
+$("#password-form")?.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  const currentPassword = f.current_password.value;
+  const newPassword = f.new_password.value;
+  const confirmPassword = f.confirm_password.value;
+  if (newPassword !== confirmPassword) {
+    message("A nova senha e a confirmação não conferem.", true);
+    return;
+  }
+  if (newPassword.length < 6) {
+    message("A nova senha precisa de ao menos 6 caracteres.", true);
+    return;
+  }
+  try {
+    await call("change_password", {
+      currentPassword,
+      newPassword,
+    });
+    f.reset();
+    message("Senha alterada com sucesso. Use a nova senha no próximo login.");
+  } catch (err) {
+    message(String(err), true);
+  }
+});
 
 $("#backup-create")?.addEventListener("click", async () => {
   try {
@@ -4701,6 +4748,15 @@ async function initAfterLogin() {
     if (aboutDb) aboutDb.textContent = status.database;
     const backupDbPath = $("#backup-db-path");
     if (backupDbPath) backupDbPath.textContent = status.database;
+    const passwordUsername = $("#password-username");
+    if (passwordUsername) {
+      try {
+        const auth = await call("auth_status");
+        passwordUsername.textContent = auth.username || "—";
+      } catch {
+        passwordUsername.textContent = "—";
+      }
+    }
     const aboutPlatform = $("#about-platform");
     if (aboutPlatform) {
       aboutPlatform.textContent =

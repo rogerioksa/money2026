@@ -1694,6 +1694,32 @@ impl Db {
         self.get_user_by_id(user.id)
     }
 
+    /// Troca de senha autenticada (Configurações): exige a senha atual
+    /// correta antes de definir a nova. A sessão é da casca Tauri.
+    pub fn change_user_password(
+        &self,
+        current_password: &str,
+        new_password: &str,
+    ) -> DbResult<UserRow> {
+        if new_password.chars().count() < 6 {
+            return Err(DbError::Business(
+                "a senha precisa de ao menos 6 caracteres".to_string(),
+            ));
+        }
+        let user = self
+            .first_user()?
+            .ok_or_else(|| DbError::Business("nenhum usuário cadastrado".to_string()))?;
+        if !verify_password(current_password, &user.password_hash, &user.salt) {
+            return Err(DbError::Business("senha atual inválida".to_string()));
+        }
+        let (password_hash, salt) = hash_password(new_password);
+        self.conn.execute(
+            "UPDATE users SET password_hash = ?1, salt = ?2 WHERE id = ?3",
+            params![password_hash, salt, user.id],
+        )?;
+        self.get_user_by_id(user.id)
+    }
+
     pub fn authenticate(&self, username: &str, password: &str) -> DbResult<Option<UserRow>> {
         let Some(user) = self.get_user_by_username(username)? else {
             return Ok(None);
@@ -7589,6 +7615,22 @@ mod tests {
             .unwrap()
             .is_some());
         assert!(db.reset_user_password("curta").is_err());
+
+        // Troca autenticada: exige a senha atual; a antiga deixa de valer.
+        assert!(db.change_user_password("errada", "outra-senha-2").is_err());
+        assert!(db.change_user_password("nova-senha-1", "curta").is_err());
+        let changed = db
+            .change_user_password("nova-senha-1", "outra-senha-2")
+            .unwrap();
+        assert_eq!(changed.username, "ROGERIO");
+        assert!(db
+            .authenticate("rogerio", "nova-senha-1")
+            .unwrap()
+            .is_none());
+        assert!(db
+            .authenticate("rogerio", "outra-senha-2")
+            .unwrap()
+            .is_some());
     }
 
     #[test]

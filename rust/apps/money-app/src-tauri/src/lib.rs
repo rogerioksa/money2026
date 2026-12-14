@@ -4,6 +4,7 @@
 //! comandos Tauri abaixo expõem o núcleo. O banco SQLite vive no diretório
 //! de dados do app (`money2026.sqlite`), com o mesmo schema do app Python.
 
+use chrono::Datelike;
 use money_core::{
     Account as CoreAccount, Category as CoreCategory, IsoDate, Title as CoreTitle,
     Transaction as CoreTransaction,
@@ -232,6 +233,21 @@ fn reset_password(state: tauri::State<'_, DbState>, password: String) -> Result<
         .map_err(|_| "sessão temporariamente indisponível".to_string())? =
         Some(user.username.clone());
     Ok(user.username)
+}
+
+/// Troca de senha autenticada em Configurações: exige sessão ativa e a
+/// senha atual correta; a sessão permanece desbloqueada.
+#[tauri::command]
+fn change_password(
+    state: tauri::State<'_, DbState>,
+    current_password: String,
+    new_password: String,
+) -> Result<(), String> {
+    // lock_db exige sessão desbloqueada (mesma trava dos comandos de dados).
+    let db = lock_db(&state)?;
+    db.change_user_password(&current_password, &new_password)
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -663,7 +679,9 @@ fn preview_import(
     content: String,
     filename: String,
 ) -> Result<PreviewImport, String> {
-    let parsed = money_core::parse_statement(&content, &filename).map_err(|e| e.to_string())?;
+    let current_year = chrono::Local::now().year();
+    let parsed = money_core::parse_statement_with_year(&content, &filename, current_year)
+        .map_err(|e| e.to_string())?;
     let db = lock_db(&state)?;
     let mut items = Vec::with_capacity(parsed.len());
     let mut skipped = 0usize;
@@ -1695,6 +1713,7 @@ pub fn run() {
             register_user,
             login_user,
             reset_password,
+            change_password,
             lock_session,
             check_for_update,
             install_pending_update,

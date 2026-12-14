@@ -202,9 +202,11 @@
           <section class="view" data-view-panel="importar">
             <h1 class="view-title">Importação de extratos</h1>
             <div class="panel">
-              <p class="section-caption">Envie um arquivo OFX, QIF ou CSV — ou cole o texto do extrato.
-                A pré-visualização marca duplicados (por ID externo ou data/valor/descrição) e sugere a
-                categoria pelo histórico de cada descrição.</p>
+              <p class="section-caption">Envie um arquivo OFX, QIF ou CSV — ou cole o texto do extrato/fatura.
+                Formatos de texto aceitos: <strong>DD/MM/AAAA descrição valor</strong> (extrato bancário) e
+                <strong>DD/MM descrição valor</strong> (fatura de cartão, com parcela NN/NN e descrição
+                quebrada em duas linhas). A pré-visualização marca duplicados (por ID externo ou
+                data/valor/descrição) e sugere a categoria pelo histórico de cada descrição.</p>
               <form id="import-form" class="money-form">
                 <div class="form-row">
                   <label>Conta de destino <select name="account_id" required></select></label>
@@ -212,7 +214,7 @@
                 </div>
                 <div class="form-row">
                   <label class="grow">Conteúdo do extrato (colar texto)
-                    <textarea name="content" rows="6" placeholder="Cole aqui o texto do extrato bancário (data, descrição, valor)…"></textarea>
+                    <textarea name="content" rows="6" placeholder="Cole aqui o texto do extrato/fatura: 22/10/2026 Pix enviado -R$ 49,42 — ou 11/01 ESTABELECIMENTO 134,84"></textarea>
                   </label>
                 </div>
                 <div class="form-actions">
@@ -1125,6 +1127,22 @@
           <!-- ======== CONFIGURAÇÕES ======== -->
           <section class="view" data-view-panel="config">
             <h1 class="view-title">Configurações</h1>
+
+            <div class="panel">
+              <h2>Alterar senha</h2>
+              <p class="section-caption">Usuário local: <code id="password-username">—</code>. A troca exige a senha atual e
+                mantém a sessão desbloqueada; a nova senha vale já no próximo login.</p>
+              <form id="password-form" class="money-form">
+                <div class="form-row">
+                  <label>Senha atual <input name="current_password" type="password" required autocomplete="current-password"></label>
+                  <label>Nova senha <input name="new_password" type="password" required minlength="6" autocomplete="new-password"></label>
+                  <label>Confirmar nova senha <input name="confirm_password" type="password" required minlength="6" autocomplete="new-password"></label>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" class="btn-primary">Alterar senha</button>
+                </div>
+              </form>
+            </div>
 
             <div class="panel">
               <h2>Backup do banco de dados</h2>

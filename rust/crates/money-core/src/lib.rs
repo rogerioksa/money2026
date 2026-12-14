@@ -42,7 +42,8 @@ pub use cnpj::{
 pub use date::IsoDate;
 pub use error::{CoreError, CoreResult};
 pub use importer::{
-    parse_csv, parse_ofx, parse_pasted_text, parse_qif, parse_statement, ImportedTransaction,
+    parse_csv, parse_ofx, parse_pasted_text, parse_pasted_text_with_year, parse_qif,
+    parse_statement, parse_statement_with_year, pasted_reference_year, ImportedTransaction,
 };
 pub use invest::{
     compute_position, quote_symbol, InvestmentAsset, InvestmentEvent, InvestmentLot, Position,
