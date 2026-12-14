@@ -121,7 +121,8 @@ pub fn init_schema(conn: &Connection) -> DbResult<()> {
             updated_at VARCHAR(19) NOT NULL DEFAULT '',
             nfe_key VARCHAR(44) NOT NULL DEFAULT ''
         );
-        CREATE INDEX IF NOT EXISTS ix_titles_recurrence_id ON titles(recurrence_id);
+        -- O índice de recurrence_id é criado depois do add_column_if_missing
+        -- de titles (bancos legados ainda não têm a coluna).
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY,
             username VARCHAR(120) NOT NULL UNIQUE,
@@ -318,6 +319,16 @@ pub fn init_schema(conn: &Connection) -> DbResult<()> {
         CREATE INDEX IF NOT EXISTS ix_annual_budgets_profile ON annual_budgets(profile_id);",
     )?;
     // Bancos antigos (Python < v10) podem não ter as colunas de plataforma.
+    // Tabelas que já existem são apenas complementadas: o CREATE TABLE
+    // acima não altera tabelas legadas.
+    for (col, defn) in [
+        ("closing_day", "INTEGER"),
+        ("due_day", "INTEGER"),
+        ("loan_rate", "VARCHAR(20) NOT NULL DEFAULT ''"),
+        ("loan_min_payment", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        add_column_if_missing(conn, "accounts", col, defn)?;
+    }
     add_column_if_missing(
         conn,
         "transactions",
@@ -354,6 +365,17 @@ pub fn init_schema(conn: &Connection) -> DbResult<()> {
     ] {
         add_column_if_missing(conn, table, col, defn)?;
     }
+    for (col, defn) in [
+        ("invoice_id", "INTEGER"),
+        ("card_invoice_id", "INTEGER"),
+        ("recurrence_id", "VARCHAR(32) NOT NULL DEFAULT ''"),
+        ("recurrence_kind", "VARCHAR(20) NOT NULL DEFAULT ''"),
+        ("recurrence_interval", "VARCHAR(12) NOT NULL DEFAULT ''"),
+        ("installment_no", "INTEGER NOT NULL DEFAULT 1"),
+        ("installment_total", "INTEGER NOT NULL DEFAULT 1"),
+    ] {
+        add_column_if_missing(conn, "titles", col, defn)?;
+    }
     add_column_if_missing(
         conn,
         "titles",
@@ -362,8 +384,15 @@ pub fn init_schema(conn: &Connection) -> DbResult<()> {
     )?;
     add_column_if_missing(conn, "titles", "nfe_key", "VARCHAR(44) NOT NULL DEFAULT ''")?;
     conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS ix_titles_nfe_key ON titles(profile_id, nfe_key);",
+        "CREATE INDEX IF NOT EXISTS ix_titles_recurrence_id ON titles(recurrence_id);
+         CREATE INDEX IF NOT EXISTS ix_titles_nfe_key ON titles(profile_id, nfe_key);",
     )?;
+    for (col, defn) in [
+        ("payment_terms_days", "INTEGER NOT NULL DEFAULT 0"),
+        ("credit_limit", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        add_column_if_missing(conn, "favorecidos", col, defn)?;
+    }
     add_column_if_missing(
         conn,
         "invoices",

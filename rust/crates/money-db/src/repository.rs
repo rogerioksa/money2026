@@ -7844,10 +7844,41 @@ mod tests {
                      category_id INTEGER NOT NULL REFERENCES categories(id),
                      amount INTEGER NOT NULL
                  );
+                 CREATE TABLE titles (
+                     id INTEGER PRIMARY KEY,
+                     profile_id INTEGER REFERENCES profiles(id),
+                     type VARCHAR(12) NOT NULL DEFAULT 'payable',
+                     description VARCHAR(240) NOT NULL DEFAULT '',
+                     amount INTEGER NOT NULL,
+                     due_date VARCHAR(10) NOT NULL,
+                     status VARCHAR(12) NOT NULL DEFAULT 'open',
+                     account_id INTEGER REFERENCES accounts(id),
+                     category_id INTEGER REFERENCES categories(id),
+                     cost_center_id INTEGER,
+                     favorecido VARCHAR(160) NOT NULL DEFAULT '',
+                     favorecido_id INTEGER,
+                     notes TEXT NOT NULL DEFAULT '',
+                     paid_date VARCHAR(10) NOT NULL DEFAULT '',
+                     paid_amount INTEGER NOT NULL DEFAULT 0
+                 );
+                 CREATE TABLE favorecidos (
+                     id INTEGER PRIMARY KEY,
+                     profile_id INTEGER REFERENCES profiles(id),
+                     name VARCHAR(160) NOT NULL,
+                     kind VARCHAR(12) NOT NULL DEFAULT 'supplier',
+                     document VARCHAR(20) NOT NULL DEFAULT '',
+                     phone VARCHAR(40) NOT NULL DEFAULT '',
+                     email VARCHAR(160) NOT NULL DEFAULT '',
+                     notes TEXT NOT NULL DEFAULT '',
+                     active BOOLEAN NOT NULL DEFAULT 1
+                 );
                  INSERT INTO profiles (id, name, kind) VALUES (1, 'PESSOAL', 'personal');
                  INSERT INTO accounts (id, profile_id, name) VALUES (1, 1, 'Conta legada');
                  INSERT INTO transactions (id, profile_id, date, description, account_id, amount)
-                 VALUES (1, 1, '2026-01-15', 'Lancamento legado', 1, -12345);",
+                 VALUES (1, 1, '2026-01-15', 'Lancamento legado', 1, -12345);
+                 INSERT INTO titles (id, profile_id, description, amount, due_date)
+                 VALUES (1, 1, 'Titulo legado', 50000, '2026-02-01');
+                 INSERT INTO favorecidos (id, profile_id, name) VALUES (1, 1, 'Fornecedor legado');",
             )
             .unwrap();
         }
@@ -7859,6 +7890,17 @@ mod tests {
             .unwrap();
         assert_eq!(txns.len(), 1);
         assert_eq!(txns[0].amount, -12_345);
+        // Tabelas legadas existentes ganham as colunas consultadas pelo Rust.
+        let accounts = db.list_accounts(Some(profiles[0].id)).unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].name, "Conta legada");
+        assert_eq!(accounts[0].closing_day, None);
+        let titles = db.list_titles(Some(profiles[0].id), None).unwrap();
+        assert_eq!(titles.len(), 1);
+        assert_eq!(titles[0].amount, 50_000);
+        let favorecidos = db.list_favorecidos(Some(profiles[0].id), false).unwrap();
+        assert_eq!(favorecidos.len(), 1);
+        assert_eq!(favorecidos[0].credit_limit, 0);
         let uv: i64 = db
             .connection()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
