@@ -70,6 +70,11 @@ gh release create vX.Y.Z --title "Money 2026 vX.Y.Z" target/release/bundle/nsis/
 Sem a variável `TAURI_SIGNING_PRIVATE_KEY`, o build gera instalador comum
 (sem artefatos de updater) e o app apenas avisa que não conseguiu verificar.
 
+O workflow `.github/workflows/release.yml` (manual, via Actions) faz o
+mesmo build assinado no CI: requer o secret `TAURI_SIGNING_PRIVATE_KEY`
+com o **conteúdo** do arquivo de chave privada. A primeira Release
+(`v1.1.0`) foi publicada a partir do build local assinado.
+
 ## Smoke test (obrigatório pós-build)
 
 ```powershell

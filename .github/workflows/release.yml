@@ -1,0 +1,54 @@
+name: Release (build assinado + GitHub Release)
+
+# Manual: Actions -> Release -> Run workflow informando a tag (ex.: v1.1.0).
+# Requer o secret TAURI_SIGNING_PRIVATE_KEY com o conteudo do arquivo de
+# chave privada (mesmo valor de %USERPROFILE%\.tauri\money2026.key local).
+# NUNCA commitar a chave privada no repositorio.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da release (ex.: v1.1.0)"
+        required: true
+        default: "v1.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache do Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ runner.os }}-cargo-release-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-release-
+
+      - name: Build assinado e publicacao da Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ inputs.tag }}
+          releaseName: "Money 2026 ${{ inputs.tag }}"
+          releaseBody: "Money 2026 ${{ inputs.tag }} — instalador Windows assinado (updater incluso)."
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+          tauriScript: cargo tauri
+          projectPath: rust/apps/money-app
