@@ -1185,11 +1185,13 @@
         <h2 id="auth-title">Money 2026</h2>
         <p id="auth-message" class="section-caption"></p>
         <form id="auth-form" class="money-form">
-          <label>Usuário <input id="auth-username" required maxlength="60" autocomplete="username"></label>
-          <label>Senha <input id="auth-password" type="password" required autocomplete="current-password"></label>
-          <label id="auth-confirm-row">Confirmar senha <input id="auth-confirm" type="password" autocomplete="new-password"></label>
+          <label id="auth-username-row">Usuário <input id="auth-username" required maxlength="60" autocomplete="username"></label>
+          <label id="auth-password-row"><span id="auth-password-label">Senha</span> <input id="auth-password" type="password" required autocomplete="current-password"></label>
+          <label id="auth-confirm-row"><span id="auth-confirm-label">Confirmar senha</span> <input id="auth-confirm" type="password" autocomplete="new-password"></label>
           <div class="form-actions">
             <button type="submit" class="btn-primary" id="auth-submit">Entrar</button>
+            <button type="button" class="btn-link" id="auth-forgot">Esqueci minha senha</button>
+            <button type="button" class="btn-link hidden" id="auth-back">Voltar ao login</button>
           </div>
         </form>
         <p class="section-caption">Acesso local: a senha é guardada como hash PBKDF2 (nunca em texto claro) e a sessão vale só enquanto o aplicativo estiver aberto.</p>

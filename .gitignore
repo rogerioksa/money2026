@@ -20,3 +20,5 @@ data/
 .vscode/
 rust/target/
 rust/apps/money-app/src-tauri/gen/
+# Chave privada de assinatura do updater (nunca commitar)
+*.key

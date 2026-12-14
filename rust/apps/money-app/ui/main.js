@@ -4547,6 +4547,15 @@ function showAuthOverlay(registered, knownUsername = "") {
   const submit = $("#auth-submit");
   if (submit) submit.textContent = registered ? "Entrar" : "Criar usuário e entrar";
   $("#auth-confirm-row")?.classList.toggle("hidden", registered);
+  $("#auth-username-row")?.classList.remove("hidden");
+  const usernameReq = $("#auth-username");
+  if (usernameReq) usernameReq.required = true;
+  const pwLabel = $("#auth-password-label");
+  if (pwLabel) pwLabel.textContent = "Senha";
+  const cfLabel = $("#auth-confirm-label");
+  if (cfLabel) cfLabel.textContent = "Confirmar senha";
+  $("#auth-forgot")?.classList.toggle("hidden", !registered);
+  $("#auth-back")?.classList.add("hidden");
   const confirm = $("#auth-confirm");
   if (confirm) confirm.required = !registered;
   const usernameInput = $("#auth-username");
@@ -4575,7 +4584,14 @@ $("#auth-form")?.addEventListener("submit", async (ev) => {
   }
   if (msg) msg.textContent = "";
   try {
-    if (authMode === "register") {
+    if (authMode === "forgot") {
+      const confirm = $("#auth-confirm")?.value || "";
+      if (password !== confirm) {
+        if (msg) msg.textContent = "As senhas não conferem.";
+        return;
+      }
+      await call("reset_password", { password });
+    } else if (authMode === "register") {
       const confirm = $("#auth-confirm")?.value || "";
       if (password !== confirm) {
         if (msg) msg.textContent = "As senhas não conferem.";
@@ -4603,6 +4619,41 @@ $("#auth-form")?.addEventListener("submit", async (ev) => {
       submit.disabled = false;
       submit.textContent = submit.dataset.label || submit.textContent;
     }
+  }
+});
+
+$("#auth-forgot")?.addEventListener("click", () => {
+  authMode = "forgot";
+  const title = $("#auth-title");
+  if (title) title.textContent = "Redefinir senha";
+  const submit = $("#auth-submit");
+  if (submit) submit.textContent = "Redefinir e entrar";
+  $("#auth-username-row")?.classList.add("hidden");
+  const usernameInput = $("#auth-username");
+  if (usernameInput) usernameInput.required = false;
+  const pwLabel = $("#auth-password-label");
+  if (pwLabel) pwLabel.textContent = "Nova senha";
+  const cfLabel = $("#auth-confirm-label");
+  if (cfLabel) cfLabel.textContent = "Confirmar nova senha";
+  $("#auth-confirm-row")?.classList.remove("hidden");
+  const confirm = $("#auth-confirm");
+  if (confirm) confirm.required = true;
+  $("#auth-forgot")?.classList.add("hidden");
+  $("#auth-back")?.classList.remove("hidden");
+  const msg = $("#auth-message");
+  if (msg) {
+    msg.textContent =
+      "Redefinição local: quem tem acesso a este computador pode definir uma nova senha (o banco em si não é criptografado).";
+  }
+  $("#auth-password")?.focus();
+});
+
+$("#auth-back")?.addEventListener("click", async () => {
+  try {
+    const status = await call("auth_status");
+    showAuthOverlay(status.registered, status.username || "");
+  } catch {
+    showAuthOverlay(true, "");
   }
 });
 

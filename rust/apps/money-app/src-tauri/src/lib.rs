@@ -214,6 +214,26 @@ fn login_user(
     Ok(user.username)
 }
 
+/// Redefinicao local de senha na tela de login (acesso fisico ao app):
+/// substitui a senha do usuario unico e ja desbloqueia a sessao.
+#[tauri::command]
+fn reset_password(state: tauri::State<'_, DbState>, password: String) -> Result<String, String> {
+    let user = {
+        let db = state
+            .db
+            .lock()
+            .map_err(|_| "banco temporariamente indisponível".to_string())?;
+        db.reset_user_password(&password)
+            .map_err(|e| e.to_string())?
+    };
+    *state
+        .session
+        .lock()
+        .map_err(|_| "sessão temporariamente indisponível".to_string())? =
+        Some(user.username.clone());
+    Ok(user.username)
+}
+
 #[tauri::command]
 fn lock_session(state: tauri::State<'_, DbState>) -> Result<(), String> {
     *state
@@ -1673,6 +1693,7 @@ pub fn run() {
             auth_status,
             register_user,
             login_user,
+            reset_password,
             lock_session,
             check_for_update,
             install_pending_update,

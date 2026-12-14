@@ -1675,6 +1675,25 @@ impl Db {
             .ok_or_else(|| DbError::NotFound(format!("usuário {user_id} não encontrado")))
     }
 
+    /// Redefinicao local de senha (acesso fisico ao app): substitui o hash
+    /// do usuario unico. A sessao e responsabilidade da casca (auto-login).
+    pub fn reset_user_password(&self, new_password: &str) -> DbResult<UserRow> {
+        if new_password.chars().count() < 6 {
+            return Err(DbError::Business(
+                "a senha precisa de ao menos 6 caracteres".to_string(),
+            ));
+        }
+        let user = self
+            .first_user()?
+            .ok_or_else(|| DbError::Business("nenhum usuário cadastrado".to_string()))?;
+        let (password_hash, salt) = hash_password(new_password);
+        self.conn.execute(
+            "UPDATE users SET password_hash = ?1, salt = ?2 WHERE id = ?3",
+            params![password_hash, salt, user.id],
+        )?;
+        self.get_user_by_id(user.id)
+    }
+
     pub fn authenticate(&self, username: &str, password: &str) -> DbResult<Option<UserRow>> {
         let Some(user) = self.get_user_by_username(username)? else {
             return Ok(None);
@@ -7560,6 +7579,16 @@ mod tests {
         assert!(db.authenticate("rogerio", "senha123").unwrap().is_some());
         assert!(db.authenticate("ROGERIO", "errada").unwrap().is_none());
         assert!(db.authenticate("ninguem", "senha123").unwrap().is_none());
+
+        // Redefinicao local: senha antiga deixa de funcionar, nova entra.
+        let reset = db.reset_user_password("nova-senha-1").unwrap();
+        assert_eq!(reset.username, "ROGERIO");
+        assert!(db.authenticate("rogerio", "senha123").unwrap().is_none());
+        assert!(db
+            .authenticate("rogerio", "nova-senha-1")
+            .unwrap()
+            .is_some());
+        assert!(db.reset_user_password("curta").is_err());
     }
 
     #[test]
