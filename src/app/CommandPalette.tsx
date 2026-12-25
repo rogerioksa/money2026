@@ -3,7 +3,8 @@ import { Editor } from "../components/Editor";
 import { SearchInput } from "../components/SearchInput";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
-import { navigationItems, type Page } from "./navigation";
+import { getNavigationItems, type Page } from "./navigation";
+import { useProfile } from "./AuthGate";
 import { SearchResults } from "./SearchResults";
 import type { SearchRecord } from "../services/search";
 
@@ -22,6 +23,8 @@ export function CommandPalette({
   onClose: () => void;
   onOpen?: (record: SearchRecord) => void;
 }) {
+  const profile = useProfile();
+  const navigationItems = getNavigationItems(profile.active?.kind);
   const [query, setQuery] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLUListElement>(null);

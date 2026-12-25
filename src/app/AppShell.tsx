@@ -4,9 +4,10 @@ import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { CommandPalette } from "./CommandPalette";
 import { ThemeControl } from "./ThemeControl";
-import { navigationGroups, navigationItems, type Page } from "./navigation";
+import { getNavigationGroups, getNavigationItems, type Page } from "./navigation";
 import type { SearchRecord } from "../services/search";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
+import { useProfile } from "./AuthGate";
 
 function isTypingTarget(target: EventTarget | null) {
   const el = target as HTMLElement | null;
@@ -30,6 +31,10 @@ export function AppShell({
   onOpenRecord?: (record: SearchRecord) => void;
   onNewTransaction?: () => void;
 }) {
+  const profile = useProfile();
+  const kind = profile.active?.kind;
+  const groups = getNavigationGroups(kind);
+  const items = getNavigationItems(kind);
   const [collapsed, setCollapsed] = useState(
     () => window.matchMedia?.("(max-width: 900px)").matches ?? false,
   );
@@ -74,16 +79,16 @@ export function AppShell({
           "1": "home", "2": "transactions", "3": "accounts", "4": "cards", "5": "categories",
           "6": "budgets", "7": "recurrences", "8": "goals", "9": "reports", "0": "settings",
         };
-        const target = digitMap[key];
-        if (target && navigationItems.some((i) => i.id === target)) {
+        const target = digitMap[key] as Page | undefined;
+        if (target && items.some((i) => i.id === target)) {
           event.preventDefault();
-          navigate(target as Page);
+          navigate(target);
         }
       }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [onNewTransaction]);
+  }, [onNewTransaction, kind]);
   const navigate = (target: Page) => {
     setPaletteOpen(false);
     if (window.matchMedia?.("(max-width: 700px)").matches) setCollapsed(true);
@@ -104,7 +109,7 @@ export function AppShell({
           className="sidebar-navigation"
           aria-label="Navegação principal"
         >
-          {navigationGroups.map((group) => (
+          {groups.map((group) => (
             <section
               className="navigation-group"
               key={group.label}
@@ -162,6 +167,22 @@ export function AppShell({
             <Icon name="about" />
             Atalhos <kbd>F1</kbd>
           </Button>
+          <div className="toolbar-spacer" />
+          <label className="profile-switcher" title="Trocar perfil (contexto de dados)">
+            <span className="profile-switcher-label">Perfil</span>
+            <select
+              aria-label="Perfil ativo"
+              value={profile.active?.id ?? ""}
+              onChange={(e) => void profile.activate(Number(e.target.value))}
+              disabled={profile.profiles.length === 0}
+            >
+              {profile.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.kind === "business" ? "Empresa" : "Pessoal"})
+                </option>
+              ))}
+            </select>
+          </label>
           <ThemeControl />
         </header>
         {children}

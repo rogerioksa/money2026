@@ -265,3 +265,9 @@
 /* Update banner */
 .update-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; margin: 0 0 12px; border: 1px solid var(--border, #d9d9d9); border-radius: 8px; background: var(--surface, #f7f7f7); }
 .update-banner .action { margin-left: auto; }
+
+/* Profile switcher */
+.profile-switcher { display: inline-flex; align-items: center; gap: 8px; }
+.profile-switcher-label { font-size: 12px; opacity: .8; }
+.profile-switcher select { min-width: 180px; }
+.toolbar-spacer { flex: 1; }

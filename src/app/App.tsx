@@ -26,6 +26,9 @@ import { SearchRecordDetail } from "./SearchRecordDetail";
 import type { SearchRecord, SearchKind } from "../services/search";
 import type { PlanningOrigin } from "../services/commitments";
 import { ConsumptionComparison } from "../features/planning/ConsumptionComparison";
+import { ErpModulePage, ERP_MODULES } from "../features/erp/ErpModulePage";
+import { MeiReportPage } from "../features/erp/MeiReportPage";
+import { useProfile } from "./AuthGate";
 const searchPages: Record<SearchKind, Page> = {
   transaction: "transactions",
   account: "accounts",
@@ -36,6 +39,7 @@ const searchPages: Record<SearchKind, Page> = {
 
 export function App() {
   const { settings } = useSettings();
+  const profile = useProfile();
   const [page, setPage] = useState<Page>("home");
   const [connection, setConnection] = useState<Connection>({
     state: "loading",
@@ -140,7 +144,7 @@ export function App() {
           </p>
         )}
         {update.status === "installing" && (
-          <p role="status" className="update-banner">Baixando atualiza??o... O app ser? reiniciado.</p>
+          <p role="status" className="update-banner">Baixando atualização... O app será reiniciado.</p>
         )}
         {planningOrigin?.kind === "report" &&
           planningOrigin.month &&
@@ -264,6 +268,28 @@ export function App() {
           />
         ) : page === "categories" ? (
           <CategoriesPage />
+        ) : page === "erp-mei-report" ? (
+          profile.active?.kind === "business" ? (
+            <MeiReportPage />
+          ) : (
+            <section className="card" aria-label="M?dulo empresarial">
+              <h2>M?dulo empresarial</h2>
+              <p className="intro">Este m?dulo est? dispon?vel apenas no perfil Empresa. Troque o perfil na barra superior.</p>
+            </section>
+          )
+        ) : page.startsWith("erp-") ? (
+          profile.active?.kind === "business" ? (
+            <ErpModulePage
+              title={ERP_MODULES[page as keyof typeof ERP_MODULES].title}
+              description={ERP_MODULES[page as keyof typeof ERP_MODULES].description}
+              items={[...ERP_MODULES[page as keyof typeof ERP_MODULES].items]}
+            />
+          ) : (
+            <section className="card" aria-label="M?dulo empresarial">
+              <h2>M?dulo empresarial</h2>
+              <p className="intro">Este m?dulo est? dispon?vel apenas no perfil Empresa. Troque o perfil na barra superior.</p>
+            </section>
+          )
         ) : (
           <section className="about" aria-label="Informações da aplicação">
             <p className="brand-tagline">Seu bolso agradece.</p>

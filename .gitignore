@@ -73,6 +73,7 @@ test-results/
 *.qfx
 *.qif
 *.pdf
+!public/templates/relatorio-mei.pdf
 backups/
 attachments/
 receipts/
