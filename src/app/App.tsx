@@ -7,6 +7,7 @@ import {
   type Connection,
 } from "../components/ConnectionStatus";
 import { getAppStatus, type AppStatus } from "../services/desktop";
+import { checkForUpdate, installUpdate, type UpdateState } from "../services/updater";
 import { AccountsPage } from "../features/accounts/AccountsPage";
 import { CategoriesPage } from "../features/categories/CategoriesPage";
 import "../features/catalog.css";
@@ -41,6 +42,7 @@ export function App() {
   });
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [update, setUpdate] = useState<UpdateState>({ status: "idle" });
   const [historyAccount, setHistoryAccount] = useState<number>();
   const [createRequested, setCreateRequested] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -92,6 +94,13 @@ export function App() {
     if (!document.querySelector("dialog[open]")) heading.current?.focus();
   }, [page]);
 
+  useEffect(() => {
+    void (async () => {
+      const result = await checkForUpdate();
+      if (result.status === "available") setUpdate(result);
+    })();
+  }, []);
+
   return (
     <AppShell
       onOpenRecord={(record) => {
@@ -101,6 +110,13 @@ export function App() {
         setSearchRecord(record);
       }}
       page={page}
+      onNewTransaction={() => {
+        setPlanningOrigin(null);
+        setHistoryAccount(undefined);
+        setCreateRequested(true);
+        setPage("transactions");
+        queueMicrotask(() => heading.current?.focus());
+      }}
       onNavigate={(target) => {
         setPlanningOrigin(null);
         if (target === "transactions") {
@@ -112,6 +128,20 @@ export function App() {
       }}
     >
       <main id="content" tabIndex={-1} data-page={page}>
+        {update.status === "available" && (
+          <p role="status" className="update-banner">
+            Nova vers?o dispon?vel: <strong>v{update.version}</strong>.{" "}
+            <button className="action primary" type="button" onClick={() => void (async () => {
+              const v = update.status === "available" ? update.version : "";
+              setUpdate({ status: "installing", version: v });
+              const r = await installUpdate();
+              if (r.status !== "installing") setUpdate(r);
+            })()}>Baixar e instalar</button>
+          </p>
+        )}
+        {update.status === "installing" && (
+          <p role="status" className="update-banner">Baixando atualiza??o... O app ser? reiniciado.</p>
+        )}
         {planningOrigin?.kind === "report" &&
           planningOrigin.month &&
           planningOrigin.comparisonMonth && (

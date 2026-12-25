@@ -1,6 +1,6 @@
 [package]
 name = "money26"
-version = "1.1.4"
+version = "1.1.5"
 license = "MIT"
 description = "Money26 - Seu bolso agradece. Gerenciador financeiro pessoal local."
 edition = "2021"
@@ -24,6 +24,8 @@ rusqlite = { version = "0.40.2", features = ["backup", "bundled", "functions"] }
 serde_json = "1.0.151"
 sha2 = "0.10.9"
 tauri-plugin-dialog = "2"
+tauri-plugin-process = "2"
+tauri-plugin-updater = "2"
 tempfile = "3"
 tauri-plugin-single-instance = "2"
 

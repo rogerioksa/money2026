@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { checkForUpdate, installUpdate, type UpdateState } from "../../services/updater";
 import { useSettings } from "../../app/SettingsContext";
 import { useProfile } from "../../app/AuthGate";
 import { authChangePassword, createProfile } from "../../services/auth";
@@ -15,6 +16,7 @@ export function SettingsPage() {
   const [profileKind, setProfileKind] = useState<"personal" | "business">("business");
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
+  const [update, setUpdate] = useState<UpdateState>({ status: "idle" });
   const pending = useRef(false);
   useEffect(() => {
     // A troca global de tema não descarta as outras preferências em edição.
@@ -65,6 +67,22 @@ export function SettingsPage() {
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
     } finally { setBusy(false); }
+  }
+
+  async function handleCheckUpdate() {
+    setUpdate({ status: "checking" });
+    setError(""); setNotice("");
+    const result = await checkForUpdate();
+    setUpdate(result);
+    if (result.status === "up-to-date") setNotice("Voc? j? est? na vers?o mais recente.");
+  }
+
+  async function handleInstallUpdate() {
+    setError(""); setNotice("");
+    const version = update.status === "available" ? update.version : "";
+    setUpdate({ status: "installing", version });
+    const result = await installUpdate();
+    if (result.status !== "installing") setUpdate(result);
   }
 
   return (
@@ -245,6 +263,26 @@ export function SettingsPage() {
           <div className="storage-gate-actions">
             <button className="action" type="button" onClick={() => void profile.logout()} disabled={busy}>Bloquear / sair</button>
           </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Atualiza??es</legend>
+          <p className="field-help">Verifica no GitHub se existe uma vers?o mais recente do Money26.</p>
+          <div className="storage-gate-actions">
+            <button className="action" type="button" onClick={() => void handleCheckUpdate()} disabled={update.status === "checking" || update.status === "installing"}>
+              {update.status === "checking" ? "Verificando..." : "Verificar atualiza??o"}
+            </button>
+            {update.status === "available" && (
+              <button className="action primary" type="button" onClick={() => void handleInstallUpdate()}>
+                Baixar e instalar v{update.version}
+              </button>
+            )}
+          </div>
+          {update.status === "available" && (
+            <p role="status">Nova vers?o dispon?vel: <strong>v{update.version}</strong>. {update.body ? update.body : ""}</p>
+          )}
+          {update.status === "installing" && <p role="status">Baixando e instalando atualiza??o... O app ser? reiniciado.</p>}
+          {update.status === "error" && <p className="form-error" role="alert">N?o foi poss?vel verificar atualiza??o: {update.message}</p>}
         </fieldset>
       </div>
     </section>

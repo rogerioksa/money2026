@@ -101,3 +101,7 @@ Desktop.ini
 *.tmp
 *.temp
 *.local
+
+src-tauri/keys/
+*.key
+

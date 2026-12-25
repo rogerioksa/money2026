@@ -252,3 +252,16 @@
     }
   }
 }
+
+
+/* Keyboard shortcuts */
+.shortcuts-list { display: grid; gap: 8px; margin-top: 8px; }
+.shortcuts-row { display: grid; grid-template-columns: minmax(120px, 180px) 1fr; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border, #d9d9d9); }
+.shortcuts-row:last-child { border-bottom: 0; }
+.shortcuts-row kbd { display: inline-block; width: fit-content; }
+@media (max-width: 700px) { .shortcuts-row { grid-template-columns: 1fr; gap: 4px; } }
+
+
+/* Update banner */
+.update-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; margin: 0 0 12px; border: 1px solid var(--border, #d9d9d9); border-radius: 8px; background: var(--surface, #f7f7f7); }
+.update-banner .action { margin-left: auto; }

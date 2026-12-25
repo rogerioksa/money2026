@@ -4,24 +4,37 @@ import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { CommandPalette } from "./CommandPalette";
 import { ThemeControl } from "./ThemeControl";
-import { navigationGroups, type Page } from "./navigation";
+import { navigationGroups, navigationItems, type Page } from "./navigation";
 import type { SearchRecord } from "../services/search";
+import { KeyboardShortcuts } from "./KeyboardShortcuts";
+
+function isTypingTarget(target: EventTarget | null) {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  const tag = el.tagName?.toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") return true;
+  if (el.isContentEditable) return true;
+  return false;
+}
 
 export function AppShell({
   page,
   onNavigate,
   children,
   onOpenRecord,
+  onNewTransaction,
 }: {
   page: Page;
   onNavigate: (page: Page) => void;
   children: ReactNode;
   onOpenRecord?: (record: SearchRecord) => void;
+  onNewTransaction?: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(
     () => window.matchMedia?.("(max-width: 900px)").matches ?? false,
   );
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useEffect(() => {
     const media = window.matchMedia?.("(max-width: 900px)");
     const resize = () => setCollapsed(media?.matches ?? false);
@@ -30,6 +43,7 @@ export function AppShell({
   }, []);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      const typing = isTypingTarget(event.target);
       if (
         event.ctrlKey &&
         !event.altKey &&
@@ -41,11 +55,35 @@ export function AppShell({
       ) {
         event.preventDefault();
         setPaletteOpen(true);
+        return;
+      }
+      if (event.key === "F1" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+        event.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (typing || event.ctrlKey || event.metaKey || event.repeat) return;
+      if (event.altKey && !event.shiftKey) {
+        const key = event.key.toLowerCase();
+        if (key === "n" && onNewTransaction) {
+          event.preventDefault();
+          onNewTransaction();
+          return;
+        }
+        const digitMap: Record<string, string> = {
+          "1": "home", "2": "transactions", "3": "accounts", "4": "cards", "5": "categories",
+          "6": "budgets", "7": "recurrences", "8": "goals", "9": "reports", "0": "settings",
+        };
+        const target = digitMap[key];
+        if (target && navigationItems.some((i) => i.id === target)) {
+          event.preventDefault();
+          navigate(target as Page);
+        }
       }
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, []);
+  }, [onNewTransaction]);
   const navigate = (target: Page) => {
     setPaletteOpen(false);
     if (window.matchMedia?.("(max-width: 700px)").matches) setCollapsed(true);
@@ -113,7 +151,16 @@ export function AppShell({
             }}
           >
             <Icon name="search" />
-            Ir para… <kbd>Ctrl K</kbd>
+            Ir para… <kbd>Ctrl+K</kbd>
+          </Button>
+          <Button
+            variant="quiet"
+            aria-keyshortcuts="F1"
+            title="Atalhos de teclado (F1)"
+            onClick={() => setShortcutsOpen((v) => !v)}
+          >
+            <Icon name="about" />
+            Atalhos <kbd>F1</kbd>
           </Button>
           <ThemeControl />
         </header>
@@ -133,6 +180,7 @@ export function AppShell({
           onClose={() => setPaletteOpen(false)}
         />
       )}
+      {shortcutsOpen && <KeyboardShortcuts onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
 }
