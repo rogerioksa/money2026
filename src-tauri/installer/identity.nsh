@@ -15,6 +15,8 @@ Var LegacyBrandLocation
 !macroend
 
 !macro BrandPostInstall OLDNAME
+  ; Remove legacy binary name from previous Money26 builds.
+  Delete "$INSTDIR\money26.exe"
   ${If} $LegacyBrandLocation != ""
   ${AndIf} $LegacyBrandLocation == $INSTDIR
     ; The new registration has already been written by Tauri at this point.
