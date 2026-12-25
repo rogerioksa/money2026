@@ -99,3 +99,40 @@ fn invalid_inputs_and_corrupt_backups_preserve_data() {
         .is_err());
     assert!(db.delete_card(999).is_err());
 }
+#[test]
+fn cards_are_isolated_between_profiles() {
+    use crate::persistence::auth::ProfileInput;
+    let (_dir, mut db) = setup();
+    let cards = db.save_card(input()).unwrap();
+    let id = cards[0].input.id.unwrap();
+    let business = db
+        .create_profile(ProfileInput {
+            name: "Empresa".into(),
+            kind: "business".into(),
+        })
+        .unwrap();
+    db.set_active_profile(business.id).unwrap();
+    assert!(db.list_cards().unwrap().is_empty());
+    assert!(db.card_calendar(id, "2024-02").is_err());
+    assert!(db.set_card_active(id, false).is_err());
+    assert!(db.delete_card(id).is_err());
+    let mut forged = input();
+    forged.id = Some(id);
+    assert!(db.save_card(forged).is_err());
+    // Profile 1's default account cannot be bound to a card in profile 2.
+    assert!(db.save_card(input()).is_err());
+    db.connection
+        .execute("INSERT INTO accounts(id,name,type,initial_balance,profile_id) VALUES(2,'Conta Empresa','checking',5000,2)", [])
+        .unwrap();
+    let mut own = input();
+    own.default_account_id = Some(2);
+    let own_id = db.save_card(own).unwrap()[0].input.id.unwrap();
+    assert_ne!(own_id, id);
+    assert_eq!(db.list_cards().unwrap().len(), 1);
+    db.set_active_profile(1).unwrap();
+    assert_eq!(db.list_cards().unwrap().len(), 1);
+    assert_eq!(db.list_cards().unwrap()[0].input.id, Some(id));
+    assert!(db.set_card_active(own_id, false).is_err());
+    assert!(db.delete_card(own_id).is_err());
+    super::validate_backup(&db.connection).unwrap();
+}

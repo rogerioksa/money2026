@@ -1,4 +1,4 @@
-﻿# Avisos de terceiros
+# Avisos de terceiros
 
 Money26 usa o Dinheirovisky como base de interface e aplicação desktop local-first.
 Conceitos/funcionalidades do ERP Aberto serão adaptados em fases futuras.

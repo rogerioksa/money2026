@@ -82,10 +82,10 @@ pub(super) fn occurrence(
         d.len() == 10 && !d.starts_with("0000") && r.end_date.as_ref().is_none_or(|end| d <= end)
     }))
 }
-fn read_recurrences(db: &Connection) -> Result<Vec<Recurrence>, String> {
-    let mut q=db.prepare("SELECT r.id,t.description,t.amount,t.type,t.account_id,t.category_id,t.notes,r.frequency,r.interval,r.start_date,r.end_date,r.active,t.ended,t.next_index, a.active=0 OR COALESCE(c.active=0,0),t.planning_class FROM recurrences r JOIN recurrence_templates t ON t.recurrence_id=r.id JOIN accounts a ON a.id=t.account_id LEFT JOIN categories c ON c.id=t.category_id ORDER BY r.id DESC").map_err(|e|e.to_string())?;
+fn read_recurrences(db: &Connection, profile_id: i64) -> Result<Vec<Recurrence>, String> {
+    let mut q=db.prepare("SELECT r.id,t.description,t.amount,t.type,t.account_id,t.category_id,t.notes,r.frequency,r.interval,r.start_date,r.end_date,r.active,t.ended,t.next_index, a.active=0 OR COALESCE(c.active=0,0),t.planning_class FROM recurrences r JOIN recurrence_templates t ON t.recurrence_id=r.id AND t.profile_id=?1 JOIN accounts a ON a.id=t.account_id AND a.profile_id=?1 LEFT JOIN categories c ON c.id=t.category_id AND c.profile_id=?1 WHERE r.profile_id=?1 ORDER BY r.id DESC").map_err(|e|e.to_string())?;
     let rows = q
-        .query_map([], |row| {
+        .query_map([profile_id], |row| {
             Ok((
                 RecurrenceInput {
                     id: row.get(0)?,
@@ -127,12 +127,13 @@ fn read_recurrences(db: &Connection) -> Result<Vec<Recurrence>, String> {
 }
 impl Database {
     pub fn list_recurrences(&self) -> Result<Vec<Recurrence>, String> {
-        read_recurrences(&self.connection)
+        read_recurrences(&self.connection, self.active_profile_id()?)
     }
     pub fn save_recurrence(
         &mut self,
         mut input: RecurrenceInput,
     ) -> Result<Vec<Recurrence>, String> {
+        let profile_id = self.active_profile_id()?;
         input.description = input.description.trim().into();
         name_valid(&input.description, 240)?;
         if input
@@ -221,21 +222,21 @@ impl Database {
         let id = if let Some(id) = input.id {
             id
         } else {
-            tx.execute("INSERT INTO recurrences(frequency,interval,start_date,end_date) VALUES(?1,?2,?3,?4)",params![input.frequency,input.interval,input.start_date,input.end_date]).map_err(|e|e.to_string())?;
+            tx.execute("INSERT INTO recurrences(frequency,interval,start_date,end_date,profile_id) VALUES(?1,?2,?3,?4,?5)",params![input.frequency,input.interval,input.start_date,input.end_date,profile_id]).map_err(|e|e.to_string())?;
             tx.last_insert_rowid()
         };
-        tx.execute("INSERT INTO recurrence_templates(recurrence_id,description,amount,type,account_id,category_id,notes) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(recurrence_id) DO UPDATE SET description=excluded.description,amount=excluded.amount,type=excluded.type,account_id=excluded.account_id,category_id=excluded.category_id,notes=excluded.notes",params![id,input.description,input.amount,input.kind,input.account_id,input.category_id,input.notes]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO recurrence_templates(recurrence_id,description,amount,type,account_id,category_id,notes,profile_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(recurrence_id) DO UPDATE SET description=excluded.description,amount=excluded.amount,type=excluded.type,account_id=excluded.account_id,category_id=excluded.category_id,notes=excluded.notes,profile_id=excluded.profile_id",params![id,input.description,input.amount,input.kind,input.account_id,input.category_id,input.notes,profile_id]).map_err(|e|e.to_string())?;
         tx.execute(
-            "UPDATE recurrence_templates SET planning_class=?1 WHERE recurrence_id=?2",
-            params![input.planning_class, id],
+            "UPDATE recurrence_templates SET planning_class=?1 WHERE recurrence_id=?2 AND profile_id=?3",
+            params![input.planning_class, id, profile_id],
         )
         .map_err(|e| e.to_string())?;
         tx.execute(
-            "UPDATE recurrences SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1",
-            [id],
+            "UPDATE recurrences SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1 AND profile_id=?2",
+            params![id, profile_id],
         )
         .map_err(|e| e.to_string())?;
-        let rows = read_recurrences(&tx)?;
+        let rows = read_recurrences(&tx, profile_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(rows)
     }
@@ -247,6 +248,7 @@ impl Database {
     ) -> Result<Vec<Recurrence>, String> {
         validate_id(id)?;
         date_valid(&self.connection, &today)?;
+        let profile_id = self.active_profile_id()?;
         let r = self
             .list_recurrences()?
             .into_iter()
@@ -273,33 +275,34 @@ impl Database {
                     high = mid;
                 }
             }
-            tx.execute("UPDATE recurrence_templates SET next_index=max(next_index,?1) WHERE recurrence_id=?2",params![low,id]).map_err(|e|e.to_string())?;
+            tx.execute("UPDATE recurrence_templates SET next_index=max(next_index,?1) WHERE recurrence_id=?2 AND profile_id=?3",params![low,id,profile_id]).map_err(|e|e.to_string())?;
         }
-        tx.execute("UPDATE recurrences SET active=?1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2",params![action=="resume",id]).map_err(|e|e.to_string())?;
+        tx.execute("UPDATE recurrences SET active=?1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND profile_id=?3",params![action=="resume",id,profile_id]).map_err(|e|e.to_string())?;
         if action == "end" {
             tx.execute(
-                "UPDATE recurrence_templates SET ended=1 WHERE recurrence_id=?1",
-                [id],
+                "UPDATE recurrence_templates SET ended=1 WHERE recurrence_id=?1 AND profile_id=?2",
+                params![id, profile_id],
             )
             .map_err(|e| e.to_string())?;
         }
-        let rows = read_recurrences(&tx)?;
+        let rows = read_recurrences(&tx, profile_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(rows)
     }
     pub fn materialize_recurrences(&mut self, today: String) -> Result<usize, String> {
         date_valid(&self.connection, &today)?;
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         let mut count = 0;
-        for r in read_recurrences(&tx)?
+        for r in read_recurrences(&tx, profile_id)?
             .into_iter()
             .filter(|r| r.active && !r.ended && !r.blocked)
         {
             let id = r.input.id.unwrap();
             let mut index: i64 = tx
                 .query_row(
-                    "SELECT next_index FROM recurrence_templates WHERE recurrence_id=?1",
-                    [id],
+                    "SELECT next_index FROM recurrence_templates WHERE recurrence_id=?1 AND profile_id=?2",
+                    params![id, profile_id],
                     |row| row.get(0),
                 )
                 .map_err(|e| e.to_string())?;
@@ -310,10 +313,10 @@ impl Database {
                 if date > today {
                     break;
                 }
-                let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM recurrence_occurrences WHERE recurrence_id=?1 AND occurrence_date=?2)",params![id,date],|row|row.get(0)).map_err(|e|e.to_string())?;
+                let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM recurrence_occurrences WHERE recurrence_id=?1 AND occurrence_date=?2 AND profile_id=?3)",params![id,date,profile_id],|row|row.get(0)).map_err(|e|e.to_string())?;
                 if !exists {
-                    tx.execute("INSERT INTO transactions(description,amount,type,date,account_id,category_id,status,notes,recurrence_id) VALUES(?1,?2,?3,?4,?5,?6,'scheduled',?7,?8)",params![r.input.description,r.input.amount,r.input.kind,date,r.input.account_id,r.input.category_id,r.input.notes,id]).map_err(|e|e.to_string())?;
-                    tx.execute("INSERT INTO recurrence_occurrences(recurrence_id,occurrence_date,transaction_id) VALUES(?1,?2,?3)",params![id,date,tx.last_insert_rowid()]).map_err(|e|e.to_string())?;
+                    tx.execute("INSERT INTO transactions(profile_id,description,amount,type,date,account_id,category_id,status,notes,recurrence_id) VALUES(?1,?2,?3,?4,?5,?6,?7,'scheduled',?8,?9)",params![profile_id,r.input.description,r.input.amount,r.input.kind,date,r.input.account_id,r.input.category_id,r.input.notes,id]).map_err(|e|e.to_string())?;
+                    tx.execute("INSERT INTO recurrence_occurrences(recurrence_id,occurrence_date,transaction_id,profile_id) VALUES(?1,?2,?3,?4)",params![id,date,tx.last_insert_rowid(),profile_id]).map_err(|e|e.to_string())?;
                     count += 1;
                 }
                 index = index
@@ -324,8 +327,8 @@ impl Database {
                 }
             }
             tx.execute(
-                "UPDATE recurrence_templates SET next_index=?1 WHERE recurrence_id=?2",
-                params![index, id],
+                "UPDATE recurrence_templates SET next_index=?1 WHERE recurrence_id=?2 AND profile_id=?3",
+                params![index, id, profile_id],
             )
             .map_err(|e| e.to_string())?;
             if count >= 500 {
@@ -363,10 +366,10 @@ pub struct Goal {
     pub completed: bool,
     pub contributions: Vec<Contribution>,
 }
-fn read_goals(db: &Connection) -> Result<Vec<Goal>, String> {
-    let mut q=db.prepare("SELECT id,name,target_amount,current_amount,target_date,completed FROM goals ORDER BY completed,id DESC").map_err(|e|e.to_string())?;
+fn read_goals(db: &Connection, profile_id: i64) -> Result<Vec<Goal>, String> {
+    let mut q=db.prepare("SELECT id,name,target_amount,current_amount,target_date,completed FROM goals WHERE profile_id=?1 ORDER BY completed,id DESC").map_err(|e|e.to_string())?;
     let mut goals = q
-        .query_map([], |r| {
+        .query_map([profile_id], |r| {
             Ok(Goal {
                 id: r.get(0)?,
                 name: r.get(1)?,
@@ -381,9 +384,9 @@ fn read_goals(db: &Connection) -> Result<Vec<Goal>, String> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     for g in &mut goals {
-        let mut q=db.prepare("SELECT id,amount,date FROM goal_contributions WHERE goal_id=?1 ORDER BY date DESC,id DESC").map_err(|e|e.to_string())?;
+        let mut q=db.prepare("SELECT id,amount,date FROM goal_contributions WHERE goal_id=?1 AND profile_id=?2 ORDER BY date DESC,id DESC").map_err(|e|e.to_string())?;
         g.contributions = q
-            .query_map([g.id], |r| {
+            .query_map([g.id, profile_id], |r| {
                 Ok(Contribution {
                     id: r.get(0)?,
                     amount: r.get(1)?,
@@ -398,9 +401,10 @@ fn read_goals(db: &Connection) -> Result<Vec<Goal>, String> {
 }
 impl Database {
     pub fn list_goals(&self) -> Result<Vec<Goal>, String> {
-        read_goals(&self.connection)
+        read_goals(&self.connection, self.active_profile_id()?)
     }
     pub fn save_goal(&mut self, mut input: GoalInput) -> Result<Vec<Goal>, String> {
+        let profile_id = self.active_profile_id()?;
         input.name = input.name.trim().into();
         name_valid(&input.name, 120)?;
         if !(1..=MAX_CENTS).contains(&input.target_amount) {
@@ -416,29 +420,30 @@ impl Database {
         }
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         if let Some(id) = input.id {
-            if tx.execute("UPDATE goals SET name=?1,target_amount=?2,target_date=?3,completed=(current_amount>=?2),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?4",params![input.name,input.target_amount,input.target_date,id]).map_err(|e|e.to_string())?!=1{return Err("Meta não encontrada.".into());}
+            if tx.execute("UPDATE goals SET name=?1,target_amount=?2,target_date=?3,completed=(current_amount>=?2),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?4 AND profile_id=?5",params![input.name,input.target_amount,input.target_date,id,profile_id]).map_err(|e|e.to_string())?!=1{return Err("Meta não encontrada.".into());}
         } else {
             tx.execute(
-                "INSERT INTO goals(name,target_amount,target_date) VALUES(?1,?2,?3)",
-                params![input.name, input.target_amount, input.target_date],
+                "INSERT INTO goals(name,target_amount,target_date,profile_id) VALUES(?1,?2,?3,?4)",
+                params![input.name, input.target_amount, input.target_date, profile_id],
             )
             .map_err(|e| e.to_string())?;
         }
-        let rows = read_goals(&tx)?;
+        let rows = read_goals(&tx, profile_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(rows)
     }
     pub fn delete_goal(&mut self, id: i64) -> Result<Vec<Goal>, String> {
         validate_id(id)?;
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         if tx
-            .execute("DELETE FROM goals WHERE id=?1", [id])
+            .execute("DELETE FROM goals WHERE id=?1 AND profile_id=?2", params![id, profile_id])
             .map_err(|e| e.to_string())?
             != 1
         {
             return Err("Meta não encontrada.".into());
         }
-        let rows = read_goals(&tx)?;
+        let rows = read_goals(&tx, profile_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(rows)
     }
@@ -455,11 +460,12 @@ impl Database {
                 "A contribuição deve ser positiva e estar dentro do limite monetário.".into(),
             );
         }
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         let current: i64 = tx
             .query_row(
-                "SELECT current_amount FROM goals WHERE id=?1",
-                [goal_id],
+                "SELECT current_amount FROM goals WHERE id=?1 AND profile_id=?2",
+                params![goal_id, profile_id],
                 |r| r.get(0),
             )
             .optional()
@@ -469,31 +475,35 @@ impl Database {
             return Err("O total ultrapassa o limite monetário.".into());
         }
         tx.execute(
-            "INSERT INTO goal_contributions(goal_id,amount,date) VALUES(?1,?2,?3)",
-            params![goal_id, amount, date],
+            "INSERT INTO goal_contributions(goal_id,amount,date,profile_id) VALUES(?1,?2,?3,?4)",
+            params![goal_id, amount, date, profile_id],
         )
         .map_err(|e| e.to_string())?;
-        tx.execute("UPDATE goals SET current_amount=current_amount+?1,completed=(current_amount+?1>=target_amount),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2",params![amount,goal_id]).map_err(|e|e.to_string())?;
-        let rows = read_goals(&tx)?;
+        tx.execute("UPDATE goals SET current_amount=current_amount+?1,completed=(current_amount+?1>=target_amount),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND profile_id=?3",params![amount,goal_id,profile_id]).map_err(|e|e.to_string())?;
+        let rows = read_goals(&tx, profile_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(rows)
     }
     pub fn remove_contribution(&mut self, id: i64) -> Result<Vec<Goal>, String> {
         validate_id(id)?;
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         let (goal, amount): (i64, i64) = tx
             .query_row(
-                "SELECT goal_id,amount FROM goal_contributions WHERE id=?1",
-                [id],
+                "SELECT goal_id,amount FROM goal_contributions WHERE id=?1 AND profile_id=?2",
+                params![id, profile_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?
             .ok_or("Contribuição não encontrada. Atualize a lista.")?;
-        tx.execute("DELETE FROM goal_contributions WHERE id=?1", [id])
-            .map_err(|e| e.to_string())?;
-        tx.execute("UPDATE goals SET current_amount=current_amount-?1,completed=(current_amount-?1>=target_amount),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2",params![amount,goal]).map_err(|e|e.to_string())?;
-        let rows = read_goals(&tx)?;
+        tx.execute(
+            "DELETE FROM goal_contributions WHERE id=?1 AND profile_id=?2",
+            params![id, profile_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute("UPDATE goals SET current_amount=current_amount-?1,completed=(current_amount-?1>=target_amount),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND profile_id=?3",params![amount,goal,profile_id]).map_err(|e|e.to_string())?;
+        let rows = read_goals(&tx, profile_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(rows)
     }
@@ -501,3 +511,180 @@ impl Database {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod profile_scope_tests {
+    use super::*;
+    use crate::domain::{AccountInput, CategoryInput};
+    use crate::persistence::auth::ProfileInput;
+    use std::path::Path;
+
+    fn setup(dir: &Path) -> Database {
+        let mut db = Database::open(&dir.join("db.sqlite")).unwrap();
+        db.save_account(AccountInput {
+            id: None,
+            name: "Conta".into(),
+            kind: "checking".into(),
+            initial_balance: 10_000,
+        })
+        .unwrap();
+        db.save_category(CategoryInput {
+            id: None,
+            name: "Mercado".into(),
+            kind: "expense".into(),
+            parent_id: None,
+            icon: "tag".into(),
+        })
+        .unwrap();
+        db
+    }
+
+    fn recurrence(account_id: i64, category_id: i64) -> RecurrenceInput {
+        RecurrenceInput {
+            id: None,
+            description: "Aluguel".into(),
+            amount: 1_000,
+            kind: "expense".into(),
+            account_id,
+            category_id: Some(category_id),
+            notes: None,
+            frequency: "monthly".into(),
+            interval: 1,
+            start_date: "2026-10-01".into(),
+            end_date: None,
+            planning_class: None,
+        }
+    }
+
+    #[test]
+    fn recurrences_and_goals_are_isolated_between_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = setup(dir.path());
+        let account = db.list_accounts().unwrap()[0].id;
+        let category = db
+            .list_categories()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == "Mercado")
+            .unwrap()
+            .id;
+        let personal_recurrence = db
+            .save_recurrence(recurrence(account, category))
+            .unwrap()
+            .remove(0)
+            .input
+            .id
+            .unwrap();
+        let goal = db
+            .save_goal(GoalInput {
+                id: None,
+                name: "Viagem".into(),
+                target_amount: 50_000,
+                target_date: None,
+            })
+            .unwrap()
+            .remove(0)
+            .id;
+        let goals = db.add_contribution(goal, 2_000, "2026-10-02".into()).unwrap();
+        let contribution = goals[0].contributions[0].id;
+        let personal_profile = db.list_profiles().unwrap()[0].id;
+        assert_eq!(db.materialize_recurrences("2026-10-31".into()).unwrap(), 1);
+
+        let business = db
+            .create_profile(ProfileInput {
+                name: "Empresa".into(),
+                kind: "business".into(),
+            })
+            .unwrap();
+        db.set_active_profile(business.id).unwrap();
+        assert!(db.list_recurrences().unwrap().is_empty());
+        assert!(db.list_goals().unwrap().is_empty());
+        assert_eq!(db.materialize_recurrences("2026-10-31".into()).unwrap(), 0);
+
+        // Referências de outro perfil não podem ser lidas, alteradas ou excluídas.
+        assert!(db
+            .set_recurrence_state(personal_recurrence, "pause".into(), "2026-10-15".into())
+            .is_err());
+        assert!(db
+            .save_recurrence(RecurrenceInput {
+                id: Some(personal_recurrence),
+                ..recurrence(account, category)
+            })
+            .is_err());
+        assert!(db
+            .save_recurrence(recurrence(account, category))
+            .is_err());
+        assert!(db
+            .save_goal(GoalInput {
+                id: Some(goal),
+                name: "Invasão".into(),
+                target_amount: 1_000,
+                target_date: None,
+            })
+            .is_err());
+        assert!(db.delete_goal(goal).is_err());
+        assert!(db.add_contribution(goal, 100, "2026-10-03".into()).is_err());
+        assert!(db.remove_contribution(contribution).is_err());
+
+        // Dados gravados no perfil ativo recebem seu próprio profile_id.
+        db.save_account(AccountInput {
+            id: None,
+            name: "Conta Empresa".into(),
+            kind: "checking".into(),
+            initial_balance: 0,
+        })
+        .unwrap();
+        db.save_category(CategoryInput {
+            id: None,
+            name: "Fornecedor".into(),
+            kind: "expense".into(),
+            parent_id: None,
+            icon: "tag".into(),
+        })
+        .unwrap();
+        let business_account = db.list_accounts().unwrap()[0].id;
+        let business_category = db
+            .list_categories()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == "Fornecedor")
+            .unwrap()
+            .id;
+        let business_recurrence = db
+            .save_recurrence(recurrence(business_account, business_category))
+            .unwrap()
+            .remove(0)
+            .input
+            .id
+            .unwrap();
+        let business_goal = db
+            .save_goal(GoalInput {
+                id: None,
+                name: "Equipamento".into(),
+                target_amount: 10_000,
+                target_date: None,
+            })
+            .unwrap()
+            .remove(0)
+            .id;
+        assert_eq!(db.list_recurrences().unwrap().len(), 1);
+        assert_eq!(db.list_goals().unwrap().len(), 1);
+
+        db.set_active_profile(personal_profile).unwrap();
+        assert_eq!(db.list_recurrences().unwrap().len(), 1);
+        assert_eq!(
+            db.list_recurrences().unwrap()[0].input.id,
+            Some(personal_recurrence)
+        );
+        assert_eq!(db.list_goals().unwrap().len(), 1);
+        assert_eq!(db.list_goals().unwrap()[0].id, goal);
+        assert_eq!(db.list_goals().unwrap()[0].current_amount, 2_000);
+        assert_eq!(db.list_goals().unwrap()[0].contributions.len(), 1);
+        assert_eq!(db.list_transactions().unwrap().len(), 1);
+        assert!(db
+            .set_recurrence_state(business_recurrence, "pause".into(), "2026-10-15".into())
+            .is_err());
+        assert!(db.delete_goal(business_goal).is_err());
+    }
+}
+

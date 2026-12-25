@@ -16,6 +16,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0012_attachments.sql"),
     include_str!("../../migrations/0013_planning_class.sql"),
     include_str!("../../migrations/0014_card_imports.sql"),
+    include_str!("../../migrations/0015_auth_profiles.sql"),
+    include_str!("../../migrations/0016_profile_scope.sql"),
+    include_str!("../../migrations/0017_profile_scope_constraints.sql"),
 ];
 
 pub(super) fn migrate(
@@ -46,14 +49,52 @@ pub(super) fn migrate(
             return Err("Histórico de migrações incompatível. Use a versão correta da aplicação; não edite migrações já aplicadas.".into());
         }
     }
-    for (index, source) in migrations.iter().enumerate().skip(applied.len()) {
-        transaction.execute_batch(source)?;
-        transaction.execute(
-            "INSERT INTO schema_migrations (version, source) VALUES (?1, ?2)",
-            rusqlite::params![i64::try_from(index + 1)?, source],
-        )?;
+    // Migrações normais rodam dentro da transação. Migrações marcadas com
+    // `-- money26:fk_off_rebuild` precisam de foreign_keys desligadas (SQLite
+    // só permite fora de transação); elas rodam isoladas com checagem final.
+    let mut tx = transaction;
+    let mut idx = applied.len();
+    while idx < migrations.len() {
+        let source = migrations[idx];
+        if source.starts_with("-- money26:fk_off_rebuild") {
+            tx.commit()?;
+            connection.execute_batch("PRAGMA foreign_keys=OFF;")?;
+            let result: Result<(), Box<dyn Error>> = (|| {
+                let rebuild = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                rebuild.execute_batch(source)?;
+                rebuild.execute(
+                    "INSERT INTO schema_migrations (version, source) VALUES (?1, ?2)",
+                    rusqlite::params![i64::try_from(idx + 1)?, source],
+                )?;
+                rebuild.commit()?;
+                Ok(())
+            })();
+            if let Err(e) = result {
+                let _ = connection.execute_batch("PRAGMA foreign_keys=ON;");
+                return Err(e);
+            }
+            let fk: Vec<String> = {
+                let mut stmt = connection.prepare("PRAGMA foreign_key_check")?;
+                let rows = stmt.query_map([], |r| {
+                    Ok(format!("{}:{}", r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })?;
+                rows.collect::<Result<_, _>>()?
+            };
+            connection.execute_batch("PRAGMA foreign_keys=ON;")?;
+            if !fk.is_empty() {
+                return Err(format!("Migração {} quebrou integridade referencial: {}", idx + 1, fk.join(", ")).into());
+            }
+            tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        } else {
+            tx.execute_batch(source)?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, source) VALUES (?1, ?2)",
+                rusqlite::params![i64::try_from(idx + 1)?, source],
+            )?;
+        }
+        idx += 1;
     }
-    transaction.commit()?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -67,14 +108,20 @@ mod tests {
         let mut broken = MIGRATIONS.to_vec();
         broken.push("CREATE TABLE temporary_table (id INTEGER); INVALID SQL;");
         assert!(migrate(&mut connection, &broken).is_err());
-        let count: i64 = connection
+        // A migração quebrada não deve ser registrada; as anteriores válidas permanecem.
+        let applied: i64 = connection
+            .query_row("SELECT count(*) FROM schema_migrations", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(applied, MIGRATIONS.len() as i64);
+        let probe: i64 = connection
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table'",
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='temporary_table'",
                 [],
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(count, 0);
+        assert_eq!(probe, 0);
+        // Reaplicar o conjunto oficial não deve duplicar nem falhar.
         migrate(&mut connection, MIGRATIONS).unwrap();
     }
 

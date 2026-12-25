@@ -104,19 +104,20 @@ impl Database {
         // O índice de data causa leituras dispersas de quase todo o histórico no
         // horizonte de vencidos. A varredura sequencial foi medida no cenário 50k;
         // filtros e LIMIT continuam no SQLite, sem carregar o histórico no React.
-        let predicate = "FROM transactions t NOT INDEXED JOIN accounts a ON a.id=t.account_id WHERE t.type='expense' AND t.status IN ('pending','scheduled') AND t.date>=?1 AND t.date<?2";
+        let profile_id = self.active_profile_id()?;
+        let predicate = "FROM transactions t NOT INDEXED JOIN accounts a ON a.id=t.account_id WHERE t.profile_id=?4 AND a.profile_id=?4 AND t.type='expense' AND t.status IN ('pending','scheduled') AND t.date>=?1 AND t.date<?2";
         let total: i64 = self
             .connection
             .query_row(
                 &format!("SELECT COUNT(*) {predicate}"),
-                rusqlite::params![from, until],
+                rusqlite::params![from, until, 0i64, profile_id],
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
         let page = page.min((total.saturating_sub(1) / 5).max(0));
         let items = self.connection.prepare(&format!("SELECT t.id,t.description,t.date,t.amount,a.name,t.status {predicate} ORDER BY t.date,t.id LIMIT 5 OFFSET ?3"))
             .map_err(|e|e.to_string())?
-            .query_map(rusqlite::params![from,until,page*5], |r| Ok(DuePayment { id:r.get(0)?,description:r.get(1)?,date:r.get(2)?,amount:r.get(3)?,account_name:r.get(4)?,status:r.get(5)? }))
+            .query_map(rusqlite::params![from,until,page*5,profile_id], |r| Ok(DuePayment { id:r.get(0)?,description:r.get(1)?,date:r.get(2)?,amount:r.get(3)?,account_name:r.get(4)?,status:r.get(5)? }))
             .map_err(|e|e.to_string())?.collect::<Result<_,_>>().map_err(|e|e.to_string())?;
         snapshot.commit().map_err(|e| e.to_string())?;
         Ok(DuePaymentPage { items, total, page })
@@ -124,11 +125,12 @@ impl Database {
 
     pub fn due_payments(&self, today: &str) -> Result<Vec<DuePayment>, String> {
         super::planning::date_valid(&self.connection, today)?;
+        let profile_id = self.active_profile_id()?;
         // Consulta somente despesas reais em aberto; não materializa séries.
         // COALESCE mantém o limite válido na extremidade do calendário (9999).
-        self.connection.prepare("SELECT t.id,t.description,t.date,t.amount,a.name,t.status FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.type='expense' AND t.status IN ('pending','scheduled') AND t.date<=COALESCE(date(?1,'+30 days'),'9999-12-31') ORDER BY t.date,t.id")
+        self.connection.prepare("SELECT t.id,t.description,t.date,t.amount,a.name,t.status FROM transactions t JOIN accounts a ON a.id=t.account_id WHERE t.profile_id=?2 AND a.profile_id=?2 AND t.type='expense' AND t.status IN ('pending','scheduled') AND t.date<=COALESCE(date(?1,'+30 days'),'9999-12-31') ORDER BY t.date,t.id")
             .map_err(|e|e.to_string())?
-            .query_map([today], |r| Ok(DuePayment { id:r.get(0)?,description:r.get(1)?,date:r.get(2)?,amount:r.get(3)?,account_name:r.get(4)?,status:r.get(5)? }))
+            .query_map(rusqlite::params![today, profile_id], |r| Ok(DuePayment { id:r.get(0)?,description:r.get(1)?,date:r.get(2)?,amount:r.get(3)?,account_name:r.get(4)?,status:r.get(5)? }))
             .map_err(|e|e.to_string())?.collect::<Result<_,_>>().map_err(|e|e.to_string())
     }
 
@@ -147,9 +149,10 @@ impl Database {
         let balances = self.balances()?;
         let (from, _) = month_bounds(&month_name(index.saturating_sub(5).max(0)), start)?;
         let (_, until) = month_bounds(&month, start)?;
-        let mut query=self.connection.prepare("SELECT amount,type,date,category_id FROM economic_movements WHERE date>=?1 AND date<?2").map_err(|e|e.to_string())?;
+        let profile_id = self.active_profile_id()?;
+        let mut query=self.connection.prepare("SELECT amount,type,date,category_id FROM economic_movements WHERE profile_id=?3 AND date>=?1 AND date<?2").map_err(|e|e.to_string())?;
         let mut movements = query
-            .query(rusqlite::params![from, until])
+            .query(rusqlite::params![from, until, profile_id])
             .map_err(|e| e.to_string())?;
         let mut totals: BTreeMap<String, (i128, i128)> = (index.saturating_sub(5).max(0)..=index)
             .map(|i| (month_name(i), (0, 0)))
@@ -212,8 +215,8 @@ impl Database {
         let (from, until) = month_bounds(&month, start)?;
         let recent_rows = super::transactions::read_matching(
             &self.connection,
-            "WHERE date>=?1 AND date<?2 ORDER BY date DESC,id DESC LIMIT 6",
-            &[&from, &until],
+            "WHERE profile_id=?3 AND date>=?1 AND date<?2 ORDER BY date DESC,id DESC LIMIT 6",
+            &[&from, &until, &profile_id],
         )?;
         let recent = recent_rows
             .iter()

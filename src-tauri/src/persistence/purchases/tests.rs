@@ -148,3 +148,47 @@ fn extremes_backup_and_rejected_tampering() {
     assert!(db.prepare_restore(&backup).is_err());
     assert_eq!(db.purchases(1, 0).unwrap().items.len(), 2);
 }
+#[test]
+fn purchases_and_invoices_are_isolated_between_profiles() {
+    use crate::persistence::auth::ProfileInput;
+    let (_dir, mut db) = setup();
+    let id = db.save_purchase(input()).unwrap();
+    let invoice = db.invoices(1, "2024-03-11", 0).unwrap().items[0].id;
+    let business = db
+        .create_profile(ProfileInput {
+            name: "Empresa".into(),
+            kind: "business".into(),
+        })
+        .unwrap();
+    db.set_active_profile(business.id).unwrap();
+    assert!(db.purchases(1, 0).is_err());
+    assert!(db.invoices(1, "2024-03-11", 0).is_err());
+    assert!(db.invoice_detail(invoice, "2024-03-11").is_err());
+    assert!(db.cancel_purchase(id).is_err());
+    let mut forged = input();
+    forged.id = Some(id);
+    assert!(db.save_purchase(forged).is_err());
+    let mut wrong_card = input();
+    wrong_card.card_id = 1;
+    assert!(db.save_purchase(wrong_card).is_err());
+    db.connection
+        .execute_batch("INSERT INTO credit_cards(id,name,institution,credit_limit,closing_day,due_day,profile_id) VALUES(2,'Cartão Empresa','Banco',10000,31,10,2); INSERT INTO categories(id,name,type,profile_id) VALUES(100,'Despesa Empresa','expense',2);")
+        .unwrap();
+    let mut own = input();
+    own.card_id = 2;
+    own.category_id = Some(100);
+    own.merchant = Some("Loja Empresa".into());
+    let own_id = db.save_purchase(own).unwrap();
+    assert_eq!(db.purchases(2, 0).unwrap().total, 1);
+    assert_eq!(db.invoices(2, "2024-03-11", 0).unwrap().items.len(), 3);
+    let mut wrong_category = input();
+    wrong_category.card_id = 2;
+    assert!(db.save_purchase(wrong_category).is_err());
+    db.set_active_profile(1).unwrap();
+    assert_eq!(db.purchases(1, 0).unwrap().items[0].input.id, Some(id));
+    assert_eq!(db.invoice_detail(invoice, "2024-03-11").unwrap().items.len(), 1);
+    assert!(db.purchases(2, 0).is_err());
+    assert!(db.invoices(2, "2024-03-11", 0).is_err());
+    assert!(db.cancel_purchase(own_id).is_err());
+    validate_backup(&db.connection).unwrap();
+}

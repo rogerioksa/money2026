@@ -70,8 +70,9 @@ impl Database {
             "description" => "dv_casefold(description),id",
             _ => return Err("Ordenação inválida.".into()),
         };
-        let condition="WHERE (?1 IS NULL OR account_id=?1 OR destination_account_id=?1) AND (?2 IS NULL OR category_id=?2) AND (?3='' OR type=?3) AND (?4='' OR status=?4) AND (?5='' OR date>=?5) AND (?6='' OR date<=?6) AND (?7='' OR instr(dv_casefold(description || ' ' || COALESCE(notes,'')),dv_casefold(?7))>0) AND (?8 IS NULL OR method_id=?8) AND (?9 IS NULL OR merchant_id=?9) AND (?10 IS NULL OR intermediary_id=?10) AND (?11='' OR channel=?11 OR (?11='unknown' AND channel IS NULL))";
-        let values: [&dyn rusqlite::ToSql; 11] = [
+        let profile_id = self.active_profile_id()?;
+        let condition="WHERE profile_id=?12 AND (?1 IS NULL OR account_id=?1 OR destination_account_id=?1) AND (?2 IS NULL OR category_id=?2) AND (?3='' OR type=?3) AND (?4='' OR status=?4) AND (?5='' OR date>=?5) AND (?6='' OR date<=?6) AND (?7='' OR instr(dv_casefold(description || ' ' || COALESCE(notes,'')),dv_casefold(?7))>0) AND (?8 IS NULL OR method_id=?8) AND (?9 IS NULL OR merchant_id=?9) AND (?10 IS NULL OR intermediary_id=?10) AND (?11='' OR channel=?11 OR (?11='unknown' AND channel IS NULL))";
+        let values: [&dyn rusqlite::ToSql; 12] = [
             &q.account_id,
             &q.category_id,
             &q.kind,
@@ -83,6 +84,7 @@ impl Database {
             &q.merchant_id,
             &q.intermediary_id,
             &q.channel,
+            &profile_id,
         ];
         let snapshot = self
             .connection
@@ -101,7 +103,7 @@ impl Database {
         args.push(&offset);
         let items = read_matching(
             &snapshot,
-            &format!("{condition} ORDER BY {order} LIMIT 50 OFFSET ?12"),
+            &format!("{condition} ORDER BY {order} LIMIT 50 OFFSET ?13"),
             &args,
         )?;
         snapshot.commit().map_err(|e| e.to_string())?;

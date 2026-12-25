@@ -46,7 +46,7 @@ export function StorageGate({ children }: { children: ReactNode }) {
   if (ready) return children;
   return (
     <main className="app-shell">
-      <h1>Armazenamento do Dinheirovisky</h1>
+      <h1>Armazenamento do Money26</h1>
       {busy && <p role="status">Verificando armazenamento…</p>}
       {error && <p role="alert">{error}</p>}
       {!busy && (

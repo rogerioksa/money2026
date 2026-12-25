@@ -116,15 +116,16 @@ impl Database {
         // The all-account opening balance reads almost all history. A date index
         // caused scattered table reads (measured with the 50k acceptance fixture).
         // Keep the identical cash sources and exact i128 aggregation below.
+        let profile_id = self.active_profile_id()?;
         let cash_source = if account_id.is_none() {
-            "(SELECT type,amount,date,account_id,destination_account_id,category_id FROM transactions NOT INDEXED WHERE status='posted'
-              UNION ALL SELECT 'invoice_payment',amount,date,account_id,NULL,NULL FROM invoice_events WHERE kind='payment' AND voided=0)"
+            "(SELECT type,amount,date,account_id,destination_account_id,category_id,profile_id FROM transactions NOT INDEXED WHERE status='posted' AND profile_id=?3
+              UNION ALL SELECT 'invoice_payment',amount,date,account_id,NULL,NULL,profile_id FROM invoice_events WHERE kind='payment' AND voided=0 AND profile_id=?3)"
         } else {
             "cash_movements"
         };
-        let mut query=self.connection.prepare(&format!("SELECT type,amount,date,account_id,destination_account_id,category_id FROM {cash_source} WHERE date<=?1 AND (?2 IS NULL OR account_id=?2 OR destination_account_id=?2)")).map_err(|e|e.to_string())?;
+        let mut query=self.connection.prepare(&format!("SELECT type,amount,date,account_id,destination_account_id,category_id FROM {cash_source} WHERE profile_id=?3 AND date<=?1 AND (?2 IS NULL OR account_id=?2 OR destination_account_id=?2)")).map_err(|e|e.to_string())?;
         let mut rows = query
-            .query(rusqlite::params![end_date, account_id])
+            .query(rusqlite::params![end_date, account_id, profile_id])
             .map_err(|e| e.to_string())?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             let kind: String = row.get(0).map_err(|e| e.to_string())?;
@@ -237,3 +238,92 @@ impl Database {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod profile_scope_tests {
+    use super::*;
+    use crate::domain::{AccountInput, CategoryInput};
+    use crate::persistence::auth::ProfileInput;
+    use crate::persistence::transactions::Movement;
+
+    #[test]
+    fn reports_and_search_only_show_active_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("db.sqlite3")).unwrap();
+        let personal = db.list_profiles().unwrap()[0].id;
+        db.save_account(AccountInput {
+            id: None,
+            name: "Conta Pessoal".into(),
+            kind: "checking".into(),
+            initial_balance: 10_000,
+        })
+        .unwrap();
+        db.save_category(CategoryInput {
+            id: None,
+            name: "Mercado".into(),
+            kind: "expense".into(),
+            parent_id: None,
+            icon: "tag".into(),
+        })
+        .unwrap();
+        let account_id = db.list_accounts().unwrap()[0].id;
+        let category_id = db.list_categories().unwrap().into_iter().find(|c| c.name == "Mercado").unwrap().id;
+        let saved = db
+            .save_transaction(Movement {
+                id: None,
+                description: "Compra pessoal".into(),
+                amount: 1_000,
+                kind: "expense".into(),
+                date: "2026-03-02".into(),
+                account_id,
+                destination_account_id: None,
+                category_id: Some(category_id),
+                status: "posted".into(),
+                notes: None,
+                details: None,
+            })
+            .unwrap();
+        let transaction_id = saved[0].id.unwrap();
+        let report = db.report("2026-03".into(), "2026-03".into(), None).unwrap();
+        assert_eq!(report.expense, "1000");
+        assert_eq!(report.movement_count, 1);
+        assert_eq!(
+            db.report("2026-03".into(), "2026-03".into(), Some(account_id))
+                .unwrap()
+                .expense,
+            "1000"
+        );
+        assert_eq!(db.search("Compra pessoal", 0).unwrap().items.len(), 1);
+        assert_eq!(
+            db.search_record("transaction", transaction_id).unwrap().title,
+            "Compra pessoal"
+        );
+
+        let business = db
+            .create_profile(ProfileInput {
+                name: "Empresa".into(),
+                kind: "business".into(),
+            })
+            .unwrap();
+        db.set_active_profile(business.id).unwrap();
+        let empty = db.report("2026-03".into(), "2026-03".into(), None).unwrap();
+        assert_eq!(empty.expense, "0");
+        assert_eq!(empty.opening_balance, "0");
+        assert_eq!(empty.movement_count, 0);
+        assert!(empty.categories.is_empty());
+        assert!(db
+            .report("2026-03".into(), "2026-03".into(), Some(account_id))
+            .is_err());
+        assert!(db.search("Compra pessoal", 0).unwrap().items.is_empty());
+        assert!(db.search_record("transaction", transaction_id).is_err());
+
+        db.set_active_profile(personal).unwrap();
+        assert_eq!(
+            db.report("2026-03".into(), "2026-03".into(), None)
+                .unwrap()
+                .expense,
+            "1000"
+        );
+        assert_eq!(db.search("Compra pessoal", 0).unwrap().items.len(), 1);
+    }
+}

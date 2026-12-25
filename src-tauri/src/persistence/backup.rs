@@ -73,11 +73,11 @@ fn validate(c: &mut Connection) -> Result<usize, String> {
         .find(|row| row.1 == "schema_migrations")
         != expected_history
     {
-        return Err("Arquivo não é um backup reconhecido do Dinheirovisky.".into());
+        return Err("Arquivo não é um backup reconhecido do Money26.".into());
     }
     let history: Vec<(i64, String)> = c
         .prepare("SELECT version,source FROM schema_migrations ORDER BY version")
-        .map_err(|_| "Arquivo não é um backup reconhecido do Dinheirovisky.".to_string())?
+        .map_err(|_| "Arquivo não é um backup reconhecido do Money26.".to_string())?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(err)?
         .collect::<Result<_, _>>()

@@ -124,21 +124,22 @@ impl Database {
         if self.settings()?.currency != currency {
             return Err("A moeda mudou. Gere outra prévia.".into());
         }
+        let profile_id = self.active_profile_id()?;
         let mut seen = HashSet::new();
         let mut ids = HashSet::new();
-        let mut candidates = self.connection.prepare_cached("SELECT description FROM card_purchases WHERE card_id=?1 AND date=?2 AND amount=?3 AND installment_count=?4").map_err(|e| e.to_string())?;
-        let mut external = self.connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM card_import_entries WHERE card_id=?1 AND external_id=?2)").map_err(|e| e.to_string())?;
+        let mut candidates = self.connection.prepare_cached("SELECT description FROM card_purchases WHERE card_id=?1 AND date=?2 AND amount=?3 AND installment_count=?4 AND profile_id=?5").map_err(|e| e.to_string())?;
+        let mut external = self.connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM card_import_entries WHERE card_id=?1 AND external_id=?2 AND profile_id=?3)").map_err(|e| e.to_string())?;
         rows.into_iter().map(|mut row| {
             row.purchase.description = row.purchase.description.trim().into();
             let p = &row.purchase;
-            let validated = validate_import_purchase(&self.connection, p);
+            let validated = validate_import_purchase(&self.connection, p, profile_id);
             let calculated_invoice = validated.as_ref().ok().cloned();
             let error = (|| {
                 let invoice = validated?;
                 if row.external_id.as_ref().is_some_and(|v| v.is_empty() || v.len() > 2048) || row.raw_amount.len() > 1000 { return Err("Metadados da importação inválidos.".into()); }
                 if row.source_kind != "expense" { return Err("Receita, pagamento, crédito ou transferência não é uma compra. Exclua esta linha e use o evento apropriado da fatura.".into()); }
                 if let Some(label) = &row.source_card {
-                    let card: String = self.connection.query_row("SELECT name FROM credit_cards WHERE id=?1", [p.card_id], |r| r.get(0)).map_err(|e| e.to_string())?;
+                    let card: String = self.connection.query_row("SELECT name FROM credit_cards WHERE id=?1 AND profile_id=?2", params![p.card_id, profile_id], |r| r.get(0)).map_err(|e| e.to_string())?;
                     if normalized(label) != normalized(&card) { return Err("Cartão do arquivo difere do selecionado. Confira e corrija a associação na revisão.".into()); }
                 }
                 if row.first_invoice.as_ref().is_some_and(|m| m != &invoice) { return Err(format!("Primeira fatura informada difere do calendário ({invoice}). Confira a data original da compra e a fatura antes de confirmar.")); }
@@ -148,12 +149,12 @@ impl Database {
             let key = (p.card_id, p.date.clone(), p.amount, p.installment_count, normalized(&p.description));
             let mut duplicate = !seen.insert(key.clone());
             if !duplicate {
-                for description in candidates.query_map(params![key.0,key.1,key.2,key.3], |r| r.get::<_,String>(0)).map_err(|e| e.to_string())? {
+                for description in candidates.query_map(params![key.0,key.1,key.2,key.3,profile_id], |r| r.get::<_,String>(0)).map_err(|e| e.to_string())? {
                     if normalized(&description.map_err(|e| e.to_string())?) == key.4 { duplicate = true; break; }
                 }
             }
             let already_imported = if let Some(id) = &row.external_id {
-                !ids.insert((p.card_id, id.clone())) || external.query_row(params![p.card_id,id], |r| r.get::<_,bool>(0)).map_err(|e| e.to_string())?
+                !ids.insert((p.card_id, id.clone())) || external.query_row(params![p.card_id,id,profile_id], |r| r.get::<_,bool>(0)).map_err(|e| e.to_string())?
             } else { false };
             Ok(ReviewedCardRow { row, error, duplicate, already_imported, calculated_invoice })
         }).collect()
@@ -179,14 +180,15 @@ impl Database {
             return Err("Lote muito grande.".into());
         }
         let hash = format!("{:x}", Sha256::digest(payload));
+        let profile_id = self.active_profile_id()?;
         let tx = self
             .connection
             .unchecked_transaction()
             .map_err(|e| e.to_string())?;
         let previous: Option<(String, i64)> = tx
             .query_row(
-                "SELECT payload_hash,imported_count FROM import_batches WHERE request_id=?1",
-                [&request_id],
+                "SELECT payload_hash,imported_count FROM import_batches WHERE request_id=?1 AND profile_id=?2",
+                params![&request_id, profile_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
@@ -214,13 +216,13 @@ impl Database {
             }
         }
         tx.execute(
-            "INSERT INTO import_batches(request_id,payload_hash,imported_count) VALUES(?1,?2,?3)",
-            params![request_id, hash, reviewed.len() as i64],
+            "INSERT INTO import_batches(request_id,payload_hash,imported_count,profile_id) VALUES(?1,?2,?3,?4)",
+            params![request_id, hash, reviewed.len() as i64, profile_id],
         )
         .map_err(|e| e.to_string())?;
         for r in &reviewed {
-            let id = write_purchase_in(&tx, r.row.purchase.clone())?;
-            tx.execute("INSERT INTO card_import_entries(batch_id,card_id,external_id,purchase_id) VALUES(?1,?2,?3,?4)", params![request_id,r.row.purchase.card_id,r.row.external_id,id]).map_err(|e| e.to_string())?;
+            let id = write_purchase_in(&tx, r.row.purchase.clone(), profile_id)?;
+            tx.execute("INSERT INTO card_import_entries(batch_id,card_id,external_id,purchase_id,profile_id) VALUES(?1,?2,?3,?4,?5)", params![request_id,r.row.purchase.card_id,r.row.external_id,id,profile_id]).map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(ImportResult {

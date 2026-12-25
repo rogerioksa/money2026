@@ -1,14 +1,14 @@
 [package]
-name = "dinheirovisk"
+name = "money26"
 version = "1.0.0"
 license = "MIT"
-description = "Dinheirovisky — Seu bolso agradece. Gerenciador financeiro pessoal local."
+description = "Money26 — Seu bolso agradece. Gerenciador financeiro pessoal local."
 edition = "2021"
-homepage = "https://dinheirovisky.app/"
-repository = "https://github.com/DanielLinsAndrade/dinheirovisky"
+homepage = "https://github.com/rogerioksa/money2026"
+repository = "https://github.com/DanielLinsAndrade/Money26"
 
 [lib]
-name = "dinheirovisk_lib"
+name = "money26_lib"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -22,3 +22,4 @@ sha2 = "0.10.9"
 tauri-plugin-dialog = "2"
 tempfile = "3"
 tauri-plugin-single-instance = "2"
+

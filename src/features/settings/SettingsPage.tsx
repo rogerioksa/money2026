@@ -1,18 +1,26 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useSettings } from "../../app/SettingsContext";
+import { useProfile } from "../../app/AuthGate";
+import { authChangePassword, createProfile } from "../../services/auth";
 import type { Settings } from "../../domain/settings";
 export function SettingsPage() {
   const { settings, save } = useSettings();
+  const profile = useProfile();
   const [draft, setDraft] = useState(settings),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [confirmed, setConfirmed] = useState(false);
+  const [profileName, setProfileName] = useState("");
+  const [profileKind, setProfileKind] = useState<"personal" | "business">("business");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [nextPassword, setNextPassword] = useState("");
   const pending = useRef(false);
   useEffect(() => {
     // A troca global de tema não descarta as outras preferências em edição.
     setDraft((current) => ({ ...current, theme: settings.theme }));
   }, [settings.theme]);
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (pending.current) return;
@@ -31,6 +39,34 @@ export function SettingsPage() {
       setBusy(false);
     }
   }
+
+  async function handleCreateProfile(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !profileName.trim()) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await createProfile({ name: profileName.trim(), kind: profileKind });
+      setProfileName("");
+      await profile.refresh();
+      setNotice("Perfil criado.");
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+    } finally { setBusy(false); }
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await authChangePassword(currentPassword, nextPassword);
+      setCurrentPassword(""); setNextPassword("");
+      setNotice("Senha alterada.");
+    } catch (e) {
+      setError(String(e instanceof Error ? e.message : e));
+    } finally { setBusy(false); }
+  }
+
   return (
     <section aria-label="Configurações da aplicação">
       <p className="intro">
@@ -167,6 +203,50 @@ export function SettingsPage() {
           </button>
         </fieldset>
       </form>
+
+      <div className="settings-groups" style={{ marginTop: 24 }}>
+        <fieldset>
+          <legend>Perfil ativo</legend>
+          <p className="field-help">Os perfis separam os contextos de uso (Pessoal/Empresa). O perfil ativo define o contexto atual.</p>
+          <div className="storage-gate-actions">
+            {profile.profiles.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={"action" + (p.active ? " primary" : "")}
+                disabled={busy || p.active}
+                onClick={() => void profile.activate(p.id)}
+              >
+                {p.active ? "Ativo: " : "Ativar "}{p.name} ({p.kind === "business" ? "Empresa" : "Pessoal"})
+              </button>
+            ))}
+          </div>
+          <form className="storage-gate-actions" onSubmit={handleCreateProfile}>
+            <label htmlFor="profile-name">Novo perfil</label>
+            <input id="profile-name" value={profileName} onChange={(e) => setProfileName(e.target.value)} placeholder="Ex.: Empresa" />
+            <label htmlFor="profile-kind">Tipo</label>
+            <select id="profile-kind" value={profileKind} onChange={(e) => setProfileKind(e.target.value as "personal" | "business")}>
+              <option value="personal">Pessoal</option>
+              <option value="business">Empresa</option>
+            </select>
+            <button className="action" type="submit" disabled={busy || !profileName.trim()}>Criar perfil</button>
+          </form>
+        </fieldset>
+
+        <fieldset>
+          <legend>Seguran?a local</legend>
+          <form className="storage-gate-actions" onSubmit={handleChangePassword}>
+            <label htmlFor="current-password">Senha atual</label>
+            <input id="current-password" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
+            <label htmlFor="next-password">Nova senha</label>
+            <input id="next-password" type="password" value={nextPassword} onChange={(e) => setNextPassword(e.target.value)} minLength={4} />
+            <button className="action" type="submit" disabled={busy || !currentPassword || !nextPassword}>Alterar senha</button>
+          </form>
+          <div className="storage-gate-actions">
+            <button className="action" type="button" onClick={() => void profile.logout()} disabled={busy}>Bloquear / sair</button>
+          </div>
+        </fieldset>
+      </div>
     </section>
   );
 }

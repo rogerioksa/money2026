@@ -42,7 +42,7 @@ export function WindowTitleBar() {
     );
   };
   return (
-    <header className="window-titlebar" aria-label="Janela Dinheirovisky">
+    <header className="window-titlebar" aria-label="Janela Money26">
       <div className="window-drag-region" data-tauri-drag-region>
         <Brand />
       </div>

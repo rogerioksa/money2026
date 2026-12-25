@@ -17,7 +17,7 @@ const status = {
   appVersion: "1.0.0",
   schemaVersion: 1,
   sqliteVersion: "3.53.0",
-  databasePath: "C:/test/dinheirovisk.sqlite3",
+  databasePath: "C:/test/money26.sqlite3",
 };
 afterEach(cleanup);
 
@@ -29,7 +29,7 @@ describe("fundação desktop", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sobre" }));
     expect(screen.getByText(status.databasePath)).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-      "Sobre o Dinheirovisky",
+      "Sobre o Money26",
     );
     fireEvent.click(screen.getByRole("button", { name: "Verificar conexão" }));
     await waitFor(() => expect(getAppStatus).toHaveBeenCalledTimes(2));

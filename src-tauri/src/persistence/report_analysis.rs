@@ -3,7 +3,7 @@ use crate::domain::{
     period::{financial_month, month_bounds, month_index, month_name},
     validate_id,
 };
-use rusqlite::{named_params, OptionalExtension};
+use rusqlite::{named_params, params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[cfg(test)]
@@ -107,11 +107,11 @@ fn err(e: impl std::fmt::Display) -> String {
 
 // Same economic/cash sources as the normative views. Extra columns retain
 // metadata for filtering; no installment is joined to multiply a purchase.
-const TRANSACTIONS: &str = "SELECT t.type kind,t.amount,t.date,t.account_id,t.destination_account_id,t.category_id,m.code method,NULL card_id,NULL invoice_id,NULL purchase_id,t.merchant_id,t.channel,t.recurrence_id,r.planning_class FROM transactions t NOT INDEXED LEFT JOIN financial_metadata m ON m.id=t.method_id LEFT JOIN recurrence_templates r ON r.recurrence_id=t.recurrence_id WHERE t.status='posted'";
-const PURCHASES: &str = "SELECT 'expense',p.amount,p.date,NULL,NULL,p.category_id,'credit',p.card_id,NULL,p.id,p.merchant_id,p.channel,NULL,NULL FROM card_purchases p WHERE p.status='active'";
-const ECONOMIC_EVENTS: &str = "SELECT 'expense',CASE WHEN e.kind='charge' THEN e.amount ELSE -e.amount END,e.date,NULL,NULL,p.category_id,'credit',i.card_id,e.invoice_id,e.purchase_id,p.merchant_id,p.channel,NULL,NULL FROM invoice_events e JOIN card_invoices i ON i.id=e.invoice_id LEFT JOIN card_purchases p ON p.id=e.purchase_id WHERE e.voided=0 AND e.kind!='payment'";
-const PAYMENTS: &str = "SELECT 'payment',e.amount,e.date,e.account_id,NULL,NULL,NULL,i.card_id,e.invoice_id,NULL,NULL,NULL,NULL,NULL FROM invoice_events e JOIN card_invoices i ON i.id=e.invoice_id WHERE e.voided=0 AND e.kind='payment'";
-const INSTALLMENTS: &str = "SELECT 'installment' kind,s.amount,i.due_date date,NULL account_id,NULL destination_account_id,p.category_id,'credit' method,p.card_id,s.invoice_id,p.id purchase_id,p.merchant_id,p.channel,NULL recurrence_id,NULL planning_class FROM card_installments s JOIN card_purchases p ON p.id=s.purchase_id JOIN card_invoices i ON i.id=s.invoice_id WHERE p.status='active'";
+const TRANSACTIONS: &str = "SELECT t.type kind,t.amount,t.date,t.account_id,t.destination_account_id,t.category_id,m.code method,NULL card_id,NULL invoice_id,NULL purchase_id,t.merchant_id,t.channel,t.recurrence_id,r.planning_class FROM transactions t NOT INDEXED LEFT JOIN financial_metadata m ON m.id=t.method_id AND m.profile_id=:profile LEFT JOIN recurrence_templates r ON r.recurrence_id=t.recurrence_id AND r.profile_id=:profile WHERE t.status='posted' AND t.profile_id=:profile";
+const PURCHASES: &str = "SELECT 'expense',p.amount,p.date,NULL,NULL,p.category_id,'credit',p.card_id,NULL,p.id,p.merchant_id,p.channel,NULL,NULL FROM card_purchases p WHERE p.status='active' AND p.profile_id=:profile";
+const ECONOMIC_EVENTS: &str = "SELECT 'expense',CASE WHEN e.kind='charge' THEN e.amount ELSE -e.amount END,e.date,NULL,NULL,p.category_id,'credit',i.card_id,e.invoice_id,e.purchase_id,p.merchant_id,p.channel,NULL,NULL FROM invoice_events e JOIN card_invoices i ON i.id=e.invoice_id AND i.profile_id=:profile LEFT JOIN card_purchases p ON p.id=e.purchase_id AND p.profile_id=:profile WHERE e.voided=0 AND e.kind!='payment' AND e.profile_id=:profile";
+const PAYMENTS: &str = "SELECT 'payment',e.amount,e.date,e.account_id,NULL,NULL,NULL,i.card_id,e.invoice_id,NULL,NULL,NULL,NULL,NULL FROM invoice_events e JOIN card_invoices i ON i.id=e.invoice_id AND i.profile_id=:profile WHERE e.voided=0 AND e.kind='payment' AND e.profile_id=:profile";
+const INSTALLMENTS: &str = "SELECT 'installment' kind,s.amount,i.due_date date,NULL account_id,NULL destination_account_id,p.category_id,'credit' method,p.card_id,s.invoice_id,p.id purchase_id,p.merchant_id,p.channel,NULL recurrence_id,NULL planning_class FROM card_installments s JOIN card_purchases p ON p.id=s.purchase_id AND p.profile_id=:profile JOIN card_invoices i ON i.id=s.invoice_id AND i.profile_id=:profile WHERE p.status='active' AND s.profile_id=:profile";
 impl Database {
     pub fn report_analysis(&self, f: AnalysisFilter) -> Result<AnalysisReport, String> {
         let first = month_index(&f.from)?;
@@ -122,15 +122,16 @@ impl Database {
         if !["consumption", "cash", "installments"].contains(&f.view.as_str()) {
             return Err("Visão de relatório inválida.".into());
         }
+        let profile_id = self.active_profile_id()?;
         let (group_key,group_name)= match f.group_by.as_str() {
             "method" => ("COALESCE(x.method,'none')","COALESCE(x.method,'Não informado')"),
-            "card" => ("COALESCE(CAST(x.card_id AS TEXT),'none')","COALESCE((SELECT name FROM credit_cards WHERE id=x.card_id),'Sem cartão')"),
-            "invoice" if f.view!="consumption" => ("COALESCE(CAST(x.invoice_id AS TEXT),'none')","COALESCE((SELECT c.name||' · '||i.month FROM card_invoices i JOIN credit_cards c ON c.id=i.card_id WHERE i.id=x.invoice_id),'Sem fatura')"),
-            "merchant" => ("COALESCE(CAST(x.merchant_id AS TEXT),'none')","COALESCE((SELECT name FROM financial_metadata WHERE id=x.merchant_id),'Sem estabelecimento')"),
+            "card" => ("COALESCE(CAST(x.card_id AS TEXT),'none')","COALESCE((SELECT name FROM credit_cards WHERE id=x.card_id AND profile_id=:profile),'Sem cartão')"),
+            "invoice" if f.view!="consumption" => ("COALESCE(CAST(x.invoice_id AS TEXT),'none')","COALESCE((SELECT c.name||' · '||i.month FROM card_invoices i JOIN credit_cards c ON c.id=i.card_id AND c.profile_id=:profile WHERE i.id=x.invoice_id AND i.profile_id=:profile),'Sem fatura')"),
+            "merchant" => ("COALESCE(CAST(x.merchant_id AS TEXT),'none')","COALESCE((SELECT name FROM financial_metadata WHERE id=x.merchant_id AND profile_id=:profile),'Sem estabelecimento')"),
             "channel" => ("COALESCE(x.channel,'none')","COALESCE(x.channel,'Não informada')"),
             "classification" => ("COALESCE(x.planning_class,'none')","COALESCE(x.planning_class,'Sem classificação')"),
-            "recurrence" => ("COALESCE(CAST(x.recurrence_id AS TEXT),'none')","COALESCE((SELECT description FROM recurrence_templates WHERE recurrence_id=x.recurrence_id),'Sem recorrência')"),
-            "category" => ("COALESCE(CAST(x.category_id AS TEXT),'none')","COALESCE((SELECT name FROM categories WHERE id=x.category_id),'Sem categoria')"),
+            "recurrence" => ("COALESCE(CAST(x.recurrence_id AS TEXT),'none')","COALESCE((SELECT description FROM recurrence_templates WHERE recurrence_id=x.recurrence_id AND profile_id=:profile),'Sem recorrência')"),
+            "category" => ("COALESCE(CAST(x.category_id AS TEXT),'none')","COALESCE((SELECT name FROM categories WHERE id=x.category_id AND profile_id=:profile),'Sem categoria')"),
             _=>return Err("Agrupamento inválido. Consumo não é repartido entre faturas; use cartão ou a visão de parcelas.".into()),
         };
         if f.method.as_deref().is_some_and(|s| {
@@ -177,8 +178,8 @@ impl Database {
                 let found = self
                     .connection
                     .query_row(
-                        &format!("SELECT 1 FROM {table} WHERE id=?1{clause}"),
-                        [id],
+                        &format!("SELECT 1 FROM {table} WHERE id=?1 AND profile_id=?2{clause}"),
+                        params![id, profile_id],
                         |r| r.get::<_, i64>(0),
                     )
                     .optional()
@@ -192,8 +193,8 @@ impl Database {
             let owner: i64 = self
                 .connection
                 .query_row(
-                    "SELECT card_id FROM card_invoices WHERE id=?1",
-                    [invoice],
+                    "SELECT card_id FROM card_invoices WHERE id=?1 AND profile_id=?2",
+                    params![invoice, profile_id],
                     |r| r.get(0),
                 )
                 .map_err(err)?;
@@ -230,7 +231,7 @@ impl Database {
           WHERE ((x.date>=:from AND x.date<:until) OR (:compare_from IS NOT NULL AND x.date>=:compare_from AND x.date<:compare_until))
           AND (:account IS NULL OR x.account_id=:account OR x.destination_account_id=:account)
           AND (:card IS NULL OR x.card_id=:card)
-          AND (:invoice IS NULL OR x.invoice_id=:invoice OR (x.kind='expense' AND x.invoice_id IS NULL AND EXISTS(SELECT 1 FROM card_installments s WHERE s.purchase_id=x.purchase_id AND s.invoice_id=:invoice)))
+          AND (:invoice IS NULL OR x.invoice_id=:invoice OR (x.kind='expense' AND x.invoice_id IS NULL AND EXISTS(SELECT 1 FROM card_installments s WHERE s.purchase_id=x.purchase_id AND s.invoice_id=:invoice AND s.profile_id=:profile)))
           AND (:category IS NULL OR x.category_id=:category)
           AND (:merchant IS NULL OR x.merchant_id=:merchant)
           AND (:method IS NULL OR COALESCE(x.method,'none')=:method)
@@ -238,7 +239,7 @@ impl Database {
           AND (:class IS NULL OR COALESCE(x.planning_class,'none')=:class)
           AND (:recurrence IS NULL OR (:recurrence='yes' AND x.recurrence_id IS NOT NULL) OR (:recurrence='no' AND x.recurrence_id IS NULL))");
         let mut q = self.connection.prepare(&sql).map_err(err)?;
-        let mut rows=q.query(named_params!{":from":from,":until":until,":compare_from":comparison_bounds.0,":compare_until":comparison_bounds.1,":account":f.account_id,":card":f.card_id,":invoice":f.invoice_id,":category":f.category_id,":merchant":f.merchant_id,":method":f.method,":channel":f.channel,":class":f.planning_class,":recurrence":f.recurrence}).map_err(err)?;
+        let mut rows=q.query(named_params!{":from":from,":until":until,":compare_from":comparison_bounds.0,":compare_until":comparison_bounds.1,":account":f.account_id,":card":f.card_id,":invoice":f.invoice_id,":category":f.category_id,":merchant":f.merchant_id,":method":f.method,":channel":f.channel,":class":f.planning_class,":recurrence":f.recurrence,":profile":profile_id}).map_err(err)?;
         let mut total = Sum::default();
         let mut comparison = Sum::default();
         let mut months: BTreeMap<String, Sum> = (first..=last)
@@ -336,5 +337,153 @@ impl Database {
         };
         snapshot.commit().map_err(err)?;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod profile_scope_tests {
+    use super::*;
+    use crate::domain::{AccountInput, CategoryInput};
+    use crate::persistence::auth::ProfileInput;
+    use crate::persistence::transactions::Movement;
+    use serde_json::json;
+
+    fn filter(view: &str, group_by: &str) -> AnalysisFilter {
+        serde_json::from_value(json!({
+            "from": "2026-03",
+            "to": "2026-03",
+            "view": view,
+            "groupBy": group_by,
+        }))
+        .unwrap()
+    }
+
+    fn add_profile_data(db: &mut Database, account: &str, category: &str, amount: i64) -> (i64, i64) {
+        db.save_account(AccountInput {
+            id: None,
+            name: account.into(),
+            kind: "checking".into(),
+            initial_balance: 10_000,
+        })
+        .unwrap();
+        db.save_category(CategoryInput {
+            id: None,
+            name: category.into(),
+            kind: "expense".into(),
+            parent_id: None,
+            icon: "tag".into(),
+        })
+        .unwrap();
+        let account_id = db
+            .list_accounts()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.name == account)
+            .unwrap()
+            .id;
+        let category_id = db
+            .list_categories()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == category)
+            .unwrap()
+            .id;
+        db.save_transaction(Movement {
+            id: None,
+            description: format!("Compra {category}"),
+            amount,
+            kind: "expense".into(),
+            date: "2026-03-02".into(),
+            account_id,
+            destination_account_id: None,
+            category_id: Some(category_id),
+            status: "posted".into(),
+            notes: None,
+            details: None,
+        })
+        .unwrap();
+        (account_id, category_id)
+    }
+
+    #[test]
+    fn analysis_only_aggregates_and_validates_active_profile_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("db.sqlite3")).unwrap();
+        let personal = db.list_profiles().unwrap()[0].id;
+        let (personal_account, personal_category) =
+            add_profile_data(&mut db, "Conta Pessoal", "Mercado", 1_000);
+        db.save_card(serde_json::from_value(json!({
+            "name": "Cartão Pessoal",
+            "institution": "Banco",
+            "creditLimit": 10000,
+            "closingDay": 20,
+            "dueDay": 25,
+        }))
+        .unwrap())
+        .unwrap();
+        db.save_purchase(serde_json::from_value(json!({
+            "cardId": 1,
+            "description": "Compra parcelada",
+            "date": "2026-03-01",
+            "amount": 1201,
+            "installmentCount": 3,
+            "categoryId": personal_category,
+            "merchant": "Loja",
+            "channel": "online",
+        }))
+        .unwrap())
+        .unwrap();
+        let mut f = filter("consumption", "category");
+        let personal_consumption = db.report_analysis(f.clone()).unwrap();
+        assert_eq!(personal_consumption.totals.expense, "2201");
+        assert_eq!(
+            db.report_analysis(filter("cash", "method")).unwrap().totals.expense,
+            "1000"
+        );
+        let mut installments = filter("installments", "card");
+        installments.to = "2026-05".into();
+        assert_eq!(
+            db.report_analysis(installments.clone()).unwrap().totals.installments,
+            "1201"
+        );
+
+        let business = db
+            .create_profile(ProfileInput {
+                name: "Empresa".into(),
+                kind: "business".into(),
+            })
+            .unwrap();
+        db.set_active_profile(business.id).unwrap();
+        assert_eq!(db.report_analysis(f.clone()).unwrap().totals.count, 0);
+        assert_eq!(
+            db.report_analysis(filter("cash", "method")).unwrap().totals.count,
+            0
+        );
+        assert_eq!(
+            db.report_analysis(installments.clone()).unwrap().totals.count,
+            0
+        );
+        f.account_id = Some(personal_account);
+        assert!(db.report_analysis(f).is_err());
+        let mut by_category = filter("consumption", "category");
+        by_category.category_id = Some(personal_category);
+        assert!(db.report_analysis(by_category).is_err());
+
+        add_profile_data(&mut db, "Conta Empresa", "Fornecedor", 500);
+        let business_report = db
+            .report_analysis(filter("consumption", "category"))
+            .unwrap();
+        assert_eq!(business_report.totals.expense, "500");
+        assert_eq!(business_report.groups.len(), 1);
+        assert_eq!(business_report.groups[0].name, "Fornecedor");
+
+        db.set_active_profile(personal).unwrap();
+        assert_eq!(
+            db.report_analysis(filter("consumption", "category"))
+                .unwrap()
+                .totals
+                .expense,
+            "2201"
+        );
     }
 }

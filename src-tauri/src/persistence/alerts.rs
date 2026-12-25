@@ -78,8 +78,9 @@ impl Database {
         let mut total = 0;
         let limit = (page + 1) * 5;
         let mut add = |item| keep(&mut items, &mut total, limit, item);
-        let mut query=self.connection.prepare("SELECT id,description,date,amount FROM transactions NOT INDEXED WHERE type='expense' AND status IN ('pending','scheduled') AND date<?1 ORDER BY date,id").map_err(err)?;
-        let mut rows = query.query([today]).map_err(err)?;
+        let profile_id = self.active_profile_id()?;
+        let mut query=self.connection.prepare("SELECT id,description,date,amount FROM transactions NOT INDEXED WHERE profile_id=?2 AND type='expense' AND status IN ('pending','scheduled') AND date<?1 ORDER BY date,id").map_err(err)?;
+        let mut rows = query.query(params![today, profile_id]).map_err(err)?;
         while let Some(r) = rows.next().map_err(err)? {
             let id: i64 = r.get(0).map_err(err)?;
             add(FinancialAlert {
@@ -119,8 +120,8 @@ impl Database {
         };
         let mut invoice_totals =
             super::invoice_events::totals_in_period(&self.connection, "0001-01-01", &next_end)?;
-        let mut query=self.connection.prepare("SELECT i.id,i.card_id,c.name,i.due_date,c.credit_limit FROM card_invoices i JOIN credit_cards c ON c.id=i.card_id WHERE i.due_date<?1 ORDER BY i.due_date,i.id").map_err(err)?;
-        let mut rows = query.query([next_end]).map_err(err)?;
+        let mut query=self.connection.prepare("SELECT i.id,i.card_id,c.name,i.due_date,c.credit_limit FROM card_invoices i JOIN credit_cards c ON c.id=i.card_id WHERE i.profile_id=?2 AND c.profile_id=?2 AND i.due_date<?1 ORDER BY i.due_date,i.id").map_err(err)?;
+        let mut rows = query.query(params![next_end, profile_id]).map_err(err)?;
         while let Some(r) = rows.next().map_err(err)? {
             let id: i64 = r.get(0).map_err(err)?;
             let amounts = invoice_totals.remove(&id).unwrap_or_default();
@@ -183,10 +184,10 @@ impl Database {
         if let Some(previous) = &comparison {
             let expense = |month: &str| -> Result<i128, String> {
                 let (from, to) = month_bounds(month, start)?;
-                let mut q=self.connection.prepare("SELECT amount FROM economic_movements WHERE type='expense' AND date>=?1 AND date<?2").map_err(err)?;
+                let mut q=self.connection.prepare("SELECT amount FROM economic_movements WHERE profile_id=?3 AND type='expense' AND date>=?1 AND date<?2").map_err(err)?;
                 let mut total = 0i128;
                 for amount in q
-                    .query_map(params![from, to], |r| r.get::<_, i64>(0))
+                    .query_map(params![from, to, profile_id], |r| r.get::<_, i64>(0))
                     .map_err(err)?
                 {
                     total += i128::from(amount.map_err(err)?);

@@ -42,6 +42,38 @@ fn target(kind: &str, id: i64) -> Result<(Option<i64>, Option<i64>), String> {
         _ => Err("Vínculo de anexo inválido.".into()),
     }
 }
+fn validate_owner(
+    c: &Connection,
+    profile_id: i64,
+    transaction: Option<i64>,
+    purchase: Option<i64>,
+) -> Result<(), String> {
+    if let Some(id) = transaction {
+        let exists: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM transactions WHERE id=?1 AND profile_id=?2)",
+                params![id, profile_id],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if !exists {
+            return Err("Vínculo de anexo inválido.".into());
+        }
+    }
+    if let Some(id) = purchase {
+        let exists: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM card_purchases WHERE id=?1 AND profile_id=?2)",
+                params![id, profile_id],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if !exists {
+            return Err("Vínculo de anexo inválido.".into());
+        }
+    }
+    Ok(())
+}
 fn file_type(name: &str, bytes: &[u8]) -> Result<(&'static str, &'static str), String> {
     if bytes.is_empty() || bytes.len() > MAX_FILE {
         return Err("Anexo deve ter entre 1 byte e 10 MiB.".into());
@@ -91,6 +123,7 @@ fn read(r: &rusqlite::Row<'_>) -> rusqlite::Result<Attachment> {
         updated_at: r.get(10)?,
     })
 }
+// manifest e validate inspecionam o arquivo inteiro (todos os perfis) para backup.
 pub(super) fn manifest(c: &Connection) -> Result<Vec<Attachment>, String> {
     let count: i64 = c
         .query_row("SELECT count(*) FROM attachments", [], |r| r.get(0))
@@ -142,9 +175,11 @@ impl Database {
         if !(0..=20).contains(&page) {
             return Err("Página inválida.".into());
         }
-        let mut q=self.connection.prepare(&format!("SELECT {COLUMNS} FROM attachments WHERE transaction_id IS ?1 AND purchase_id IS ?2 ORDER BY id LIMIT 50 OFFSET ?3")).map_err(error)?;
+        let profile_id = self.active_profile_id()?;
+        validate_owner(&self.connection, profile_id, tx, purchase)?;
+        let mut q=self.connection.prepare(&format!("SELECT {COLUMNS} FROM attachments WHERE profile_id=?1 AND transaction_id IS ?2 AND purchase_id IS ?3 ORDER BY id LIMIT 50 OFFSET ?4")).map_err(error)?;
         let rows = q
-            .query_map(params![tx, purchase, page * 50], read)
+            .query_map(params![profile_id, tx, purchase, page * 50], read)
             .map_err(error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(error)?;
@@ -191,47 +226,53 @@ impl Database {
         if !["proof", "receipt", "invoice", "other"].contains(&document_type) {
             return Err("Tipo de documento inválido.".into());
         }
+        let profile_id = self.active_profile_id()?;
+        validate_owner(&self.connection, profile_id, movement, purchase)?;
         let digest = hash(bytes);
         let tx = self.connection.transaction().map_err(error)?;
-        let duplicate:Option<i64>=tx.query_row("SELECT id FROM attachments WHERE transaction_id IS ?1 AND purchase_id IS ?2 AND sha256=?3",params![movement,purchase,digest],|r|r.get(0)).optional().map_err(error)?;
+        let duplicate:Option<i64>=tx.query_row("SELECT id FROM attachments WHERE profile_id=?1 AND transaction_id IS ?2 AND purchase_id IS ?3 AND sha256=?4",params![profile_id,movement,purchase,digest],|r|r.get(0)).optional().map_err(error)?;
         if let Some(existing) = duplicate {
             return Ok(existing);
         }
         let (count, total): (i64, i64) = tx
             .query_row(
-                "SELECT count(*),COALESCE(sum(size),0) FROM attachments",
-                [],
+                "SELECT count(*),COALESCE(sum(size),0) FROM attachments WHERE profile_id=?1",
+                [profile_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .map_err(error)?;
         if count >= 1000 || total + bytes.len() as i64 > MAX_TOTAL {
             return Err("Limite de armazenamento: 1000 anexos ou 64 MiB.".into());
         }
+        // O identificador e internal_name são únicos no arquivo inteiro, não por perfil.
         let next: i64 = tx
             .query_row("SELECT COALESCE(max(id),0)+1 FROM attachments", [], |r| {
                 r.get(0)
             })
             .map_err(error)?;
         crate::domain::validate_id(next)?;
-        tx.execute("INSERT INTO attachments(id,transaction_id,purchase_id,document_type,original_name,internal_name,mime,size,sha256,content) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![next,movement,purchase,document_type,name,format!("{next}-{digest}.{ext}"),mime,bytes.len() as i64,digest,bytes]).map_err(error)?;
+        tx.execute("INSERT INTO attachments(id,transaction_id,purchase_id,document_type,original_name,internal_name,mime,size,sha256,content,profile_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![next,movement,purchase,document_type,name,format!("{next}-{digest}.{ext}"),mime,bytes.len() as i64,digest,bytes,profile_id]).map_err(error)?;
         tx.commit().map_err(error)?;
         Ok(next)
     }
     pub fn attachment_data(&self, id: i64) -> Result<AttachmentData, String> {
         crate::domain::validate_id(id)?;
+        let profile_id = self.active_profile_id()?;
         let a = self
             .connection
             .query_row(
-                &format!("SELECT {COLUMNS} FROM attachments WHERE id=?1"),
-                [id],
+                &format!("SELECT {COLUMNS} FROM attachments WHERE id=?1 AND profile_id=?2"),
+                params![id, profile_id],
                 read,
             )
             .map_err(error)?;
         let bytes: Vec<u8> = self
             .connection
-            .query_row("SELECT content FROM attachments WHERE id=?1", [id], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT content FROM attachments WHERE id=?1 AND profile_id=?2",
+                params![id, profile_id],
+                |r| r.get(0),
+            )
             .map_err(error)?;
         let (mime, ext) = file_type(&a.original_name, &bytes)?;
         if hash(&bytes) != a.sha256
@@ -247,9 +288,13 @@ impl Database {
     }
     pub fn remove_attachment(&mut self, id: i64) -> Result<(), String> {
         crate::domain::validate_id(id)?;
+        let profile_id = self.active_profile_id()?;
         if self
             .connection
-            .execute("DELETE FROM attachments WHERE id=?1", [id])
+            .execute(
+                "DELETE FROM attachments WHERE id=?1 AND profile_id=?2",
+                params![id, profile_id],
+            )
             .map_err(error)?
             != 1
         {
@@ -258,3 +303,91 @@ impl Database {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod profile_scope_tests {
+    use super::*;
+    use crate::domain::AccountInput;
+    use crate::persistence::auth::ProfileInput;
+    use crate::persistence::transactions::Movement;
+
+    fn png() -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(40, 0);
+        bytes
+    }
+
+    fn transaction(db: &mut Database, name: &str) -> i64 {
+        db.save_account(AccountInput {
+            id: None,
+            name: name.into(),
+            kind: "checking".into(),
+            initial_balance: 1_000,
+        })
+        .unwrap();
+        let account = db.list_accounts().unwrap()[0].id;
+        db.save_transaction(Movement {
+            id: None,
+            description: format!("Compra {name}"),
+            amount: 100,
+            kind: "expense".into(),
+            date: "2026-10-01".into(),
+            account_id: account,
+            destination_account_id: None,
+            category_id: None,
+            status: "posted".into(),
+            notes: None,
+            details: None,
+        })
+        .unwrap();
+        db.list_transactions().unwrap()[0].id.unwrap()
+    }
+
+    #[test]
+    fn attachments_are_isolated_between_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("db.sqlite")).unwrap();
+        let personal = db.list_profiles().unwrap()[0].id;
+        let personal_tx = transaction(&mut db, "Pessoal");
+        let bytes = png();
+        let personal_attachment = db
+            .store_attachment("transaction", personal_tx, "receipt", "nota.png", &bytes)
+            .unwrap();
+
+        let business = db
+            .create_profile(ProfileInput {
+                name: "Empresa".into(),
+                kind: "business".into(),
+            })
+            .unwrap();
+        db.set_active_profile(business.id).unwrap();
+        assert!(db.attachments("transaction", personal_tx, 0).is_err());
+        assert!(db
+            .store_attachment("transaction", personal_tx, "receipt", "nota.png", &bytes)
+            .is_err());
+        assert!(db.attachment_data(personal_attachment).is_err());
+        assert!(db.remove_attachment(personal_attachment).is_err());
+
+        let business_tx = transaction(&mut db, "Empresa");
+        let business_attachment = db
+            .store_attachment("transaction", business_tx, "receipt", "nota.png", &bytes)
+            .unwrap();
+        assert_ne!(business_attachment, personal_attachment);
+        assert_eq!(db.attachments("transaction", business_tx, 0).unwrap().len(), 1);
+        assert_eq!(
+            db.attachment_data(business_attachment).unwrap().bytes,
+            bytes
+        );
+        // O manifesto de backup continua cobrindo todos os perfis do arquivo.
+        assert_eq!(manifest(&db.connection).unwrap().len(), 2);
+
+        db.set_active_profile(personal).unwrap();
+        assert_eq!(
+            db.attachments("transaction", personal_tx, 0).unwrap()[0].id,
+            personal_attachment
+        );
+        assert!(db.attachment_data(business_attachment).is_err());
+        assert!(db.remove_attachment(business_attachment).is_err());
+    }
+}
+

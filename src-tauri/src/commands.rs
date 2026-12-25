@@ -1,11 +1,17 @@
-use crate::domain::{Account, AccountInput, Category, CategoryInput};
-use crate::persistence::transactions::{Balance, Movement};
-use crate::persistence::{budgets::Budget, settings::Settings};
-use crate::persistence::{Database, SharedDatabase};
+use crate::{
+    domain::{Account, AccountInput, Category, CategoryInput},
+    persistence::{
+        auth::{AuthStatus, Profile, ProfileInput},
+        budgets::Budget,
+        purchases::InvoiceDetail,
+        settings::Settings,
+        transactions::{Balance, Movement},
+        Database, SharedDatabase,
+    },
+};
 use serde::Serialize;
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
-
 #[tauri::command]
 pub async fn list_attachments(
     database: State<'_, SharedDatabase>,
@@ -129,7 +135,9 @@ pub async fn storage_status(
     tauri::async_runtime::spawn_blocking(move || {
         Ok(state
             .lock()
-            .map_err(|_| "Acesso interrompido. Reinicie a aplicação.")?
+            .map_err(|_| {
+                "Acesso interrompido. Reinicie a aplicação."
+            })?
             .retry())
     })
     .await
@@ -187,7 +195,7 @@ async fn choose_file(
 ) -> Result<Option<std::path::PathBuf>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dialog = app.dialog().file().add_filter(
-            "Dinheirovisky",
+            "Money26",
             if extension == "dvbackup" {
                 &["dvbackup", "sqlite3"]
             } else {
@@ -197,7 +205,7 @@ async fn choose_file(
         let file = if save {
             dialog
                 .set_file_name(format!(
-                    "dinheirovisky-{}.{}",
+                    "money26-{}.{}",
                     std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .unwrap_or_default()
@@ -557,6 +565,7 @@ async fn with_database<T: Send + 'static>(
         let mut database = database
             .lock()
             .map_err(|_| "O acesso ao banco foi interrompido. Reinicie a aplicação.")?;
+        require_auth(&database)?;
         operation(
             database
                 .database
@@ -697,7 +706,7 @@ pub async fn invoice_detail(
     database: State<'_, SharedDatabase>,
     id: i64,
     today: String,
-) -> Result<crate::persistence::purchases::InvoiceDetail, String> {
+) -> Result<InvoiceDetail, String> {
     with_database(database, move |db| db.invoice_detail(id, &today)).await
 }
 
@@ -714,4 +723,182 @@ pub async fn void_invoice_event(
     id: i64,
 ) -> Result<(), String> {
     with_database(database, move |db| db.void_invoice_event(id)).await
+}
+
+async fn with_storage<T: Send + 'static>(
+    database: State<'_, SharedDatabase>,
+    operation: impl FnOnce(&mut crate::persistence::startup::Storage) -> Result<T, String>
+        + Send
+        + 'static,
+) -> Result<T, String> {
+    let database = database.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut storage = database
+            .lock()
+            .map_err(|_| "O acesso ao banco foi interrompido. Reinicie a aplicação.")?;
+        operation(&mut storage).map_err(crate::persistence::startup::message)
+    })
+    .await
+    .map_err(|_| {
+        "A operação foi interrompida. Atualize a lista antes de tentar novamente.".to_owned()
+    })?
+}
+
+#[tauri::command]
+pub async fn auth_status(database: State<'_, SharedDatabase>) -> Result<AuthStatus, String> {
+    with_storage(database, |storage| {
+        let authenticated = storage.authenticated;
+        let db = storage
+            .database
+            .as_mut()
+            .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?;
+        db.auth_status(authenticated)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn auth_setup(
+    database: State<'_, SharedDatabase>,
+    password: String,
+) -> Result<AuthStatus, String> {
+    with_storage(database, move |storage| {
+        let status = {
+            let db = storage
+                .database
+                .as_mut()
+                .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?;
+            db.auth_setup(password)?
+        };
+        storage.authenticated = true;
+        Ok(status)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn auth_login(
+    database: State<'_, SharedDatabase>,
+    password: String,
+) -> Result<AuthStatus, String> {
+    with_storage(database, move |storage| {
+        let status = {
+            let db = storage
+                .database
+                .as_mut()
+                .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?;
+            db.auth_login(password)?
+        };
+        storage.authenticated = true;
+        Ok(status)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn auth_logout(database: State<'_, SharedDatabase>) -> Result<AuthStatus, String> {
+    with_storage(database, |storage| {
+        storage.authenticated = false;
+        let db = storage
+            .database
+            .as_mut()
+            .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?;
+        db.auth_logout()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn auth_change_password(
+    database: State<'_, SharedDatabase>,
+    current: String,
+    next: String,
+) -> Result<AuthStatus, String> {
+    with_storage(database, move |storage| {
+        let status = {
+            let db = storage
+                .database
+                .as_mut()
+                .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?;
+            db.auth_change_password(current, next)?
+        };
+        storage.authenticated = true;
+        Ok(status)
+    })
+    .await
+}
+
+fn require_auth(storage: &crate::persistence::startup::Storage) -> Result<(), String> {
+    let has_password = storage
+        .database
+        .as_ref()
+        .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?
+        .has_password()
+        .unwrap_or(false);
+    if has_password && !storage.authenticated {
+        return Err("Faça login para continuar.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_profiles(database: State<'_, SharedDatabase>) -> Result<Vec<Profile>, String> {
+    with_storage(database, |storage| {
+        require_auth(storage)?;
+        storage
+            .database
+            .as_mut()
+            .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?
+            .list_profiles()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn create_profile(
+    database: State<'_, SharedDatabase>,
+    input: ProfileInput,
+) -> Result<Profile, String> {
+    with_storage(database, move |storage| {
+        require_auth(storage)?;
+        storage
+            .database
+            .as_mut()
+            .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?
+            .create_profile(input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn update_profile(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+    input: ProfileInput,
+) -> Result<Profile, String> {
+    with_storage(database, move |storage| {
+        require_auth(storage)?;
+        storage
+            .database
+            .as_mut()
+            .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?
+            .update_profile(id, input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_active_profile(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+) -> Result<Profile, String> {
+    with_storage(database, move |storage| {
+        require_auth(storage)?;
+        storage
+            .database
+            .as_mut()
+            .ok_or("Armazenamento indisponível. Use a recuperação na tela inicial.")?
+            .set_active_profile(id)
+    })
+    .await
 }

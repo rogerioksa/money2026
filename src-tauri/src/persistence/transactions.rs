@@ -62,16 +62,25 @@ pub(super) fn read_matching(
         .map_err(|e| e.to_string());
     result
 }
-fn read_transactions(connection: &rusqlite::Connection) -> Result<Vec<Movement>, String> {
-    read_matching(connection, "ORDER BY date DESC,id DESC", &[])
+fn read_transactions(
+    connection: &rusqlite::Connection,
+    profile_id: i64,
+) -> Result<Vec<Movement>, String> {
+    read_matching(
+        connection,
+        "WHERE profile_id=?1 ORDER BY date DESC,id DESC",
+        &[&profile_id],
+    )
 }
 
 impl Database {
     pub fn list_transactions(&self) -> Result<Vec<Movement>, String> {
-        read_transactions(&self.connection)
+        let profile_id = self.active_profile_id()?;
+        read_transactions(&self.connection, profile_id)
     }
 
     pub fn balances(&self) -> Result<Vec<Balance>, String> {
+        let profile_id = self.active_profile_id()?;
         let mut totals: std::collections::BTreeMap<i64, i128> = self
             .list_accounts()?
             .into_iter()
@@ -79,9 +88,9 @@ impl Database {
             .collect();
         let mut query = self
             .connection
-            .prepare("SELECT type,amount,account_id,destination_account_id FROM cash_movements")
+            .prepare("SELECT type,amount,account_id,destination_account_id FROM cash_movements WHERE profile_id=?1")
             .map_err(|e| e.to_string())?;
-        let mut rows = query.query([]).map_err(|e| e.to_string())?;
+        let mut rows = query.query([profile_id]).map_err(|e| e.to_string())?;
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             let kind: String = row.get(0).map_err(|e| e.to_string())?;
             let amount: i64 = row.get(1).map_err(|e| e.to_string())?;
@@ -154,10 +163,15 @@ impl Database {
         {
             return Err("Transferência exige duas contas diferentes e não usa categoria.".into());
         }
+        let profile_id = self.active_profile_id()?;
         let previous = if input.id.is_some() {
-            read_matching(&self.connection, "WHERE id=?1", &[&input.id])?
-                .into_iter()
-                .next()
+            read_matching(
+                &self.connection,
+                "WHERE id=?1 AND profile_id=?2",
+                &[&input.id, &profile_id],
+            )?
+            .into_iter()
+            .next()
         } else {
             None
         };
@@ -200,24 +214,48 @@ impl Database {
     }
     pub fn write_transaction(&mut self, mut input: Movement) -> Result<(), String> {
         self.validate_movement(&mut input)?;
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
-        let values = params![
-            input.description,
-            input.amount,
-            input.kind,
-            input.date,
-            input.account_id,
-            input.destination_account_id,
-            input.category_id,
-            input.status,
-            input.notes,
-            input.id
-        ];
-        if input.id.is_some() {
-            tx.execute("UPDATE transactions SET description=?1,amount=?2,type=?3,date=?4,account_id=?5,destination_account_id=?6,category_id=?7,status=?8,notes=?9,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?10",values)
+        if let Some(id) = input.id {
+            let changed = tx
+                .execute(
+                    "UPDATE transactions SET description=?1,amount=?2,type=?3,date=?4,account_id=?5,destination_account_id=?6,category_id=?7,status=?8,notes=?9,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?10 AND profile_id=?11",
+                    params![
+                        input.description,
+                        input.amount,
+                        input.kind,
+                        input.date,
+                        input.account_id,
+                        input.destination_account_id,
+                        input.category_id,
+                        input.status,
+                        input.notes,
+                        id,
+                        profile_id
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            if changed != 1 {
+                return Err("Transação não encontrada. Atualize a lista.".into());
+            }
         } else {
-            tx.execute("INSERT INTO transactions(description,amount,type,date,account_id,destination_account_id,category_id,status,notes,id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",values)
-        }.map_err(|e|e.to_string())?;
+            tx.execute(
+                "INSERT INTO transactions(profile_id,description,amount,type,date,account_id,destination_account_id,category_id,status,notes) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                params![
+                    profile_id,
+                    input.description,
+                    input.amount,
+                    input.kind,
+                    input.date,
+                    input.account_id,
+                    input.destination_account_id,
+                    input.category_id,
+                    input.status,
+                    input.notes
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         if let Some(details) = &input.details {
             let id = input.id.unwrap_or_else(|| tx.last_insert_rowid());
             super::metadata::write_details(&tx, id, details)?;
@@ -232,9 +270,13 @@ impl Database {
     }
     pub fn remove_transaction(&mut self, id: i64) -> Result<(), String> {
         validate_id(id)?;
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         if tx
-            .execute("DELETE FROM transactions WHERE id=?1", [id])
+            .execute(
+                "DELETE FROM transactions WHERE id=?1 AND profile_id=?2",
+                params![id, profile_id],
+            )
             .map_err(|e| e.to_string())?
             != 1
         {

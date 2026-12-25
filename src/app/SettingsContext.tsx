@@ -67,7 +67,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   if (!settings)
     return (
       <main>
-        <h1>Dinheirovisky</h1>
+        <h1>Money26</h1>
         {error ? (
           <>
             <p role="alert">{error}</p>

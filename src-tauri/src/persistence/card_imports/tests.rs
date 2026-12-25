@@ -181,5 +181,81 @@ fn card_import_backup_roundtrip_and_upgrade_preserve_ledger() {
     super::super::migrations::migrate(&mut c, &super::super::migrations::MIGRATIONS[..13]).unwrap();
     drop(c);
     let upgraded = Database::open(&old).unwrap();
-    assert_eq!(upgraded.status().unwrap().0, 14);
+    assert_eq!(
+        upgraded.status().unwrap().0,
+        super::super::migrations::MIGRATIONS.len() as i64
+    );
+}
+#[test]
+fn card_imports_are_isolated_between_profiles() {
+    use crate::persistence::auth::ProfileInput;
+    let (_dir, mut db) = setup();
+    db.commit_card_import(
+        "card-profile-1-001".into(),
+        vec![row()],
+        "BRL".into(),
+        false,
+    )
+    .unwrap();
+    let business = db
+        .create_profile(ProfileInput {
+            name: "Empresa".into(),
+            kind: "business".into(),
+        })
+        .unwrap();
+    db.set_active_profile(business.id).unwrap();
+    assert!(db
+        .review_card_import(vec![row()], "BRL".into())
+        .unwrap()[0]
+        .error
+        .is_some());
+    assert!(db
+        .commit_card_import("card-profile-2-001".into(), vec![row()], "BRL".into(), false)
+        .is_err());
+    db.connection
+        .execute_batch("INSERT INTO credit_cards(id,name,institution,credit_limit,closing_day,due_day,profile_id) VALUES(2,'Cartão Empresa','Banco',100000,20,28,2);")
+        .unwrap();
+    let mut own = row();
+    own.purchase.card_id = 2;
+    own.purchase.merchant = Some("Loja Empresa".into());
+    own.source_card = Some("Cartão Empresa".into());
+    let reviewed = db.review_card_import(vec![own.clone()], "BRL".into()).unwrap();
+    assert!(reviewed[0].error.is_none());
+    assert!(!reviewed[0].already_imported);
+    assert!(!reviewed[0].duplicate);
+    // Profile 1's confirmation token cannot confirm a different payload in profile 2.
+    assert!(db
+        .commit_card_import(
+            "card-profile-1-001".into(),
+            vec![own.clone()],
+            "BRL".into(),
+            false
+        )
+        .is_err());
+    assert_eq!(
+        db.commit_card_import(
+            "card-profile-2-001".into(),
+            vec![own],
+            "BRL".into(),
+            false
+        )
+        .unwrap()
+        .imported,
+        1
+    );
+    assert_eq!(db.purchases(2, 0).unwrap().total, 1);
+    db.set_active_profile(1).unwrap();
+    assert_eq!(db.purchases(1, 0).unwrap().total, 1);
+    assert!(db.purchases(2, 0).is_err());
+    assert_eq!(
+        db.commit_card_import(
+            "card-profile-1-001".into(),
+            vec![row()],
+            "BRL".into(),
+            false
+        )
+        .unwrap()
+        .repeated,
+        true
+    );
 }

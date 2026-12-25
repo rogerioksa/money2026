@@ -76,6 +76,7 @@ impl Database {
         }) {
             return Err("Este arquivo contém dados de cartão, fatura ou parcelas. Use a importação de compras no cartão para evitar lançar uma despesa bancária indevida.".into());
         }
+        let profile_id = self.active_profile_id()?;
         let currency = self.settings()?.currency;
         if file.currency.as_ref().is_some_and(|c| c != &currency) {
             return Err(format!("A moeda do OFX ({}) difere da moeda da aplicação ({currency}). Não há conversão automática.",file.currency.unwrap()));
@@ -91,7 +92,7 @@ impl Database {
                 let method = get("method");
                 let method_id = if let Some(value) = &method {
                     let key = metadata::name(value)?.to_lowercase();
-                    Some(self.connection.query_row("SELECT id FROM financial_metadata WHERE kind='method' AND name_key=?1 AND active=1", [&key], |r| r.get(0)).optional().map_err(|e| e.to_string())?.unwrap_or(-1))
+                    Some(self.connection.query_row("SELECT id FROM financial_metadata WHERE profile_id=?1 AND kind='method' AND name_key=?2 AND active=1", params![profile_id, &key], |r| r.get(0)).optional().map_err(|e| e.to_string())?.unwrap_or(-1))
                 } else { None };
                 let channel = get("channel").map(|v| match v.to_lowercase().as_str() { "presencial" | "in_person" => "in_person".into(), "online" => "online".into(), _ => v });
                 let details = (!r.metadata.is_empty()).then(|| Details { method_id, method_name: method, merchant: get("merchant"), intermediary: get("intermediary"), channel });
@@ -133,13 +134,14 @@ impl Database {
         if self.settings()?.currency != currency {
             return Err("A moeda mudou. Gere uma nova pré-visualização.".into());
         }
+        let profile_id = self.active_profile_id()?;
         let accounts = self.list_accounts()?;
         let categories = self.list_categories()?;
         let mut seen = HashSet::new();
         let mut ids = HashSet::new();
         // Query only candidates for each fingerprint; do not materialize the ledger or notes.
-        let mut candidates = self.connection.prepare_cached("SELECT description FROM transactions WHERE account_id=?1 AND date=?2 AND amount=?3 AND type=?4 AND destination_account_id IS ?5").map_err(|e| e.to_string())?;
-        let mut external = self.connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM import_entries WHERE account_id=?1 AND external_id=?2)").map_err(|e| e.to_string())?;
+        let mut candidates = self.connection.prepare_cached("SELECT description FROM transactions WHERE profile_id=?1 AND account_id=?2 AND date=?3 AND amount=?4 AND type=?5 AND destination_account_id IS ?6").map_err(|e| e.to_string())?;
+        let mut external = self.connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM import_entries WHERE profile_id=?1 AND account_id=?2 AND external_id=?3)").map_err(|e| e.to_string())?;
         let mut result = Vec::new();
         for mut row in rows {
             let error = if !accounts
@@ -160,7 +162,7 @@ impl Database {
                 self.validate_movement_with_catalog(&mut row.movement, &accounts, &categories)
                     .and_then(|_| {
                         row.movement.details.as_ref().map_or(Ok(()), |d| {
-                            metadata::validate_new_details(&self.connection, d)
+                            metadata::validate_new_details_in(&self.connection, profile_id, d)
                         })
                     })
                     .err()
@@ -169,9 +171,10 @@ impl Database {
             let mut duplicate = !seen.insert(key.clone());
             if !duplicate {
                 let descriptions = candidates
-                    .query_map(params![key.0, key.1, key.2, key.3, key.5], |r| {
-                        r.get::<_, String>(0)
-                    })
+                    .query_map(
+                        params![profile_id, key.0, key.1, key.2, key.3, key.5],
+                        |r| r.get::<_, String>(0),
+                    )
                     .map_err(|e| e.to_string())?;
                 for description in descriptions {
                     let normalized = description
@@ -189,7 +192,10 @@ impl Database {
             let already_imported = if let Some(id) = &row.external_id {
                 !ids.insert((row.source_account_id, id.clone()))
                     || external
-                        .query_row(params![row.source_account_id, id], |r| r.get::<_, bool>(0))
+                        .query_row(
+                            params![profile_id, row.source_account_id, id],
+                            |r| r.get::<_, bool>(0),
+                        )
                         .map_err(|e| e.to_string())?
             } else {
                 false
@@ -223,14 +229,15 @@ impl Database {
             return Err("Lote de importação muito grande.".into());
         }
         let hash = format!("{:x}", Sha256::digest(bytes));
+        let profile_id = self.active_profile_id()?;
         let tx = self
             .connection
             .unchecked_transaction()
             .map_err(|e| e.to_string())?;
         let previous: Option<(String, i64)> = tx
             .query_row(
-                "SELECT payload_hash,imported_count FROM import_batches WHERE request_id=?1",
-                [&request_id],
+                "SELECT payload_hash,imported_count FROM import_batches WHERE request_id=?1 AND profile_id=?2",
+                params![&request_id, profile_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
@@ -263,18 +270,18 @@ impl Database {
             }
         }
         tx.execute(
-            "INSERT INTO import_batches(request_id,payload_hash,imported_count) VALUES(?1,?2,?3)",
-            params![request_id, hash, reviewed.len() as i64],
+            "INSERT INTO import_batches(request_id,payload_hash,imported_count,profile_id) VALUES(?1,?2,?3,?4)",
+            params![request_id, hash, reviewed.len() as i64, profile_id],
         )
         .map_err(|e| e.to_string())?;
         for row in &reviewed {
             let m = &row.row.movement;
-            tx.execute("INSERT INTO transactions(description,amount,type,date,account_id,destination_account_id,category_id,status,notes) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![m.description,m.amount,m.kind,m.date,m.account_id,m.destination_account_id,m.category_id,m.status,m.notes]).map_err(|e|e.to_string())?;
+            tx.execute("INSERT INTO transactions(profile_id,description,amount,type,date,account_id,destination_account_id,category_id,status,notes) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![profile_id,m.description,m.amount,m.kind,m.date,m.account_id,m.destination_account_id,m.category_id,m.status,m.notes]).map_err(|e|e.to_string())?;
             let id = tx.last_insert_rowid();
             if let Some(details) = &m.details {
-                metadata::write_details(&tx, id, details)?;
+                metadata::write_details_in(&tx, profile_id, id, details)?;
             }
-            tx.execute("INSERT INTO import_entries(batch_id,account_id,external_id,transaction_id) VALUES(?1,?2,?3,?4)",params![request_id,row.row.source_account_id,row.row.external_id,id]).map_err(|e|e.to_string())?;
+            tx.execute("INSERT INTO import_entries(batch_id,account_id,external_id,transaction_id,profile_id) VALUES(?1,?2,?3,?4,?5)",params![request_id,row.row.source_account_id,row.row.external_id,id,profile_id]).map_err(|e|e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(ImportResult {
@@ -286,3 +293,119 @@ impl Database {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod profile_scope_tests {
+    use super::*;
+    use crate::domain::AccountInput;
+    use crate::persistence::auth::ProfileInput;
+
+    fn row(account_id: i64, description: &str, external_id: &str) -> ImportRow {
+        ImportRow {
+            line: 1,
+            source_account_id: account_id,
+            movement: Movement {
+                id: None,
+                description: description.into(),
+                amount: 1_000,
+                kind: "expense".into(),
+                date: "2026-10-01".into(),
+                account_id,
+                destination_account_id: None,
+                category_id: None,
+                status: "posted".into(),
+                notes: None,
+                details: None,
+            },
+            external_id: Some(external_id.into()),
+            raw_amount: "-10,00".into(),
+        }
+    }
+
+    #[test]
+    fn import_batches_entries_and_duplicates_are_scoped_by_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("db.sqlite")).unwrap();
+        db.save_account(AccountInput {
+            id: None,
+            name: "Pessoal".into(),
+            kind: "checking".into(),
+            initial_balance: 10_000,
+        })
+        .unwrap();
+        let personal_account = db.list_accounts().unwrap()[0].id;
+        let personal_profile = db.list_profiles().unwrap()[0].id;
+        let result = db
+            .commit_import(
+                "import-pessoal-00001".into(),
+                vec![row(personal_account, "Compra Pessoal", "FITID-P1")],
+                "BRL".into(),
+                false,
+            )
+            .unwrap();
+        assert_eq!(result.imported, 1);
+
+        let business = db
+            .create_profile(ProfileInput {
+                name: "Empresa".into(),
+                kind: "business".into(),
+            })
+            .unwrap();
+        db.set_active_profile(business.id).unwrap();
+        db.save_account(AccountInput {
+            id: None,
+            name: "Empresa".into(),
+            kind: "checking".into(),
+            initial_balance: 0,
+        })
+        .unwrap();
+        let business_account = db.list_accounts().unwrap()[0].id;
+
+        // Mesma descrição/valor/data e mesmo FITID do outro perfil não são duplicatas aqui.
+        let reviewed = db
+            .review_import(vec![row(business_account, "Compra Pessoal", "FITID-P1")], "BRL".into())
+            .unwrap();
+        assert_eq!(reviewed.len(), 1);
+        assert!(reviewed[0].error.is_none());
+        assert!(!reviewed[0].duplicate);
+        assert!(!reviewed[0].already_imported);
+
+        let result = db
+            .commit_import(
+                "import-empresa-00001".into(),
+                vec![row(business_account, "Compra Pessoal", "FITID-P1")],
+                "BRL".into(),
+                false,
+            )
+            .unwrap();
+        assert_eq!(result.imported, 1);
+        assert_eq!(db.list_transactions().unwrap().len(), 1);
+        for table in ["transactions", "import_batches", "import_entries"] {
+            let (p1, p2): (i64, i64) = db
+                .connection
+                .query_row(
+                    &format!("SELECT sum(profile_id=1),sum(profile_id=?) FROM {table}",),
+                    [business.id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((p1, p2), (1, 1), "tabela {table}");
+        }
+
+        // Repetir a confirmação no perfil ativo continua idempotente.
+        let repeated = db
+            .commit_import(
+                "import-empresa-00001".into(),
+                vec![row(business_account, "Compra Pessoal", "FITID-P1")],
+                "BRL".into(),
+                false,
+            )
+            .unwrap();
+        assert!(repeated.repeated);
+
+        db.set_active_profile(personal_profile).unwrap();
+        assert_eq!(db.list_transactions().unwrap().len(), 1);
+        assert_eq!(db.list_transactions().unwrap()[0].account_id, personal_account);
+    }
+}
+

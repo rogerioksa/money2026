@@ -57,7 +57,7 @@ export function AppShell({
         Ir para o conteúdo
       </a>
       <aside className="sidebar" aria-label="Barra lateral">
-        <div className="sidebar-brand" aria-label="Dinheirovisky">
+        <div className="sidebar-brand" aria-label="Money26">
           <Brand />
           <small className="brand-slogan">Seu bolso agradece.</small>
         </div>

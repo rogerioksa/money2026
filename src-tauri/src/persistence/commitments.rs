@@ -72,6 +72,7 @@ impl Database {
         horizon: &str,
         page: usize,
     ) -> Result<CommitmentPage, String> {
+        let profile_id = self.active_profile_id()?;
         date_valid(&self.connection, today)?;
         if page > 100_000 {
             return Err("Página de compromissos inválida.".into());
@@ -86,8 +87,8 @@ impl Database {
             limit: (page + 1) * 5,
         };
         if horizon != "next_invoice" {
-            let mut query=self.connection.prepare("SELECT t.id,t.description,t.date,t.amount,t.status,a.name,r.planning_class FROM transactions t NOT INDEXED JOIN accounts a ON a.id=t.account_id LEFT JOIN recurrence_templates r ON r.recurrence_id=t.recurrence_id WHERE t.type='expense' AND t.status IN ('pending','scheduled') AND t.date>=?1 AND t.date<?2 ORDER BY t.date,t.id").map_err(err)?;
-            let mut rows = query.query(params![from, until]).map_err(err)?;
+            let mut query=self.connection.prepare("SELECT t.id,t.description,t.date,t.amount,t.status,a.name,r.planning_class FROM transactions t NOT INDEXED JOIN accounts a ON a.id=t.account_id LEFT JOIN recurrence_templates r ON r.recurrence_id=t.recurrence_id WHERE t.profile_id=?3 AND a.profile_id=?3 AND t.type='expense' AND t.status IN ('pending','scheduled') AND t.date>=?1 AND t.date<?2 ORDER BY t.date,t.id").map_err(err)?;
+            let mut rows = query.query(params![from, until, profile_id]).map_err(err)?;
             while let Some(r) = rows.next().map_err(err)? {
                 let amount: i64 = r.get(3).map_err(err)?;
                 found.add(
@@ -113,8 +114,8 @@ impl Database {
         let mut next_cards = std::collections::HashSet::new();
         let mut invoice_totals =
             super::invoice_events::totals_in_period(&self.connection, &from, &until)?;
-        let mut query=self.connection.prepare("SELECT i.id,i.card_id,c.name,i.month,i.due_date FROM card_invoices i JOIN credit_cards c ON c.id=i.card_id WHERE i.due_date>=?1 AND i.due_date<?2 ORDER BY i.due_date,i.id").map_err(err)?;
-        let mut rows = query.query(params![from, until]).map_err(err)?;
+        let mut query=self.connection.prepare("SELECT i.id,i.card_id,c.name,i.month,i.due_date FROM card_invoices i JOIN credit_cards c ON c.id=i.card_id WHERE i.profile_id=?3 AND c.profile_id=?3 AND i.due_date>=?1 AND i.due_date<?2 ORDER BY i.due_date,i.id").map_err(err)?;
+        let mut rows = query.query(params![from, until, profile_id]).map_err(err)?;
         while let Some(r) = rows.next().map_err(err)? {
             let id = r.get(0).map_err(err)?;
             let card_id: i64 = r.get(1).map_err(err)?;

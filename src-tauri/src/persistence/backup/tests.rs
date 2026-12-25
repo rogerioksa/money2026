@@ -163,7 +163,7 @@ fn complete_history_roundtrip_and_volume_smoke() {
       INSERT INTO recurrences(id,frequency,interval,start_date) VALUES(1,'monthly',1,'2026-01-01');
       INSERT INTO recurrence_templates(recurrence_id,description,amount,type,account_id,next_index) VALUES(1,'Recorrente',100,'expense',1,1);
       INSERT INTO transactions(id,description,amount,type,date,account_id,status,recurrence_id) VALUES(1,'Recorrente',100,'expense','2026-01-01',1,'scheduled',1);
-      INSERT INTO recurrence_occurrences VALUES(1,'2026-01-01',1);
+      INSERT INTO recurrence_occurrences(recurrence_id,occurrence_date,transaction_id,profile_id) VALUES(1,'2026-01-01',1,1);
       INSERT INTO goals(id,name,target_amount,current_amount) VALUES(1,'Reserva',500,100);
       INSERT INTO goal_contributions(goal_id,amount,date) VALUES(1,100,'2026-01-01');
       INSERT INTO import_batches(request_id,payload_hash,imported_count) VALUES('confirmation-0001','0000000000000000000000000000000000000000000000000000000000000000',1);

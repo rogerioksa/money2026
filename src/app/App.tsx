@@ -238,7 +238,7 @@ export function App() {
           <section className="about" aria-label="Informações da aplicação">
             <p className="brand-tagline">Seu bolso agradece.</p>
             <p className="intro">
-              Uso pessoal, local e sem login. Os dados ficam neste computador.
+              Uso local com login e perfis separados (Pessoal e Empresa). Os dados ficam neste computador.
             </p>
             <ConnectionStatus connection={connection} />
             {status && (
@@ -289,3 +289,5 @@ export function App() {
     </AppShell>
   );
 }
+
+

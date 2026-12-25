@@ -16,7 +16,7 @@ export function Brand() {
         height="36"
       />
       <span>
-        Dinheirovisky<span className="brand-dot">.</span>
+        Money26<span className="brand-dot">.</span>
       </span>
     </span>
   );

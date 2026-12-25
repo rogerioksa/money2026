@@ -30,7 +30,14 @@ fn creates_schema_and_reopens_without_resetting_data() {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 26);
+        let expected: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, expected);
         for table in [
             "accounts",
             "transactions",

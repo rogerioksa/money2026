@@ -42,6 +42,9 @@ pub(super) fn name(value: &str) -> Result<String, String> {
     let value = normalized_name(value)?;
     Ok(value.split_whitespace().collect::<Vec<_>>().join(" "))
 }
+fn connection_profile_id(c: &Connection) -> Result<i64, String> {
+    Ok(crate::persistence::auth::active_profile_id(c)?.unwrap_or(1))
+}
 impl Database {
     pub fn metadata(
         &self,
@@ -53,10 +56,12 @@ impl Database {
         if search.chars().count() > 120 {
             return Err("Pesquisa deve ter até 120 caracteres.".into());
         }
-        let mut q=self.connection.prepare("SELECT id,kind,name,code,active FROM financial_metadata WHERE kind=?1 AND (?2 OR active=1) AND instr(name_key,?3)>0 ORDER BY active DESC,name_key,id LIMIT 100").map_err(|e|e.to_string())?;
+        let profile_id = self.active_profile_id()?;
+        let mut q=self.connection.prepare("SELECT id,kind,name,code,active FROM financial_metadata WHERE profile_id=?1 AND kind=?2 AND (?3 OR active=1) AND instr(name_key,?4)>0 ORDER BY active DESC,name_key,id LIMIT 100").map_err(|e|e.to_string())?;
         let rows = q
             .query_map(
                 params![
+                    profile_id,
                     kind,
                     archived,
                     search
@@ -100,23 +105,25 @@ impl Database {
         {
             return Err("Código do método inválido.".into());
         }
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
-        let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM financial_metadata WHERE kind=?1 AND name_key=?2 AND (?3 IS NULL OR id!=?3))",params![input.kind,label.to_lowercase(),input.id],|r|r.get(0)).map_err(|e|e.to_string())?;
+        let duplicate:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM financial_metadata WHERE profile_id=?1 AND kind=?2 AND name_key=?3 AND (?4 IS NULL OR id!=?4))",params![profile_id,input.kind,label.to_lowercase(),input.id],|r|r.get(0)).map_err(|e|e.to_string())?;
         if duplicate {
             return Err("Esse nome já existe, inclusive entre arquivados. Edite ou reative o cadastro existente.".into());
         }
         if let Some(id) = input.id {
-            if tx.execute("UPDATE financial_metadata SET name=?1,name_key=?2,code=?3,active=?4,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?5 AND kind=?6",params![label,label.to_lowercase(),input.code,input.active,id,input.kind]).map_err(|e|e.to_string())?!=1{return Err("Cadastro não encontrado.".into());}
+            if tx.execute("UPDATE financial_metadata SET name=?1,name_key=?2,code=?3,active=?4,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?5 AND kind=?6 AND profile_id=?7",params![label,label.to_lowercase(),input.code,input.active,id,input.kind,profile_id]).map_err(|e|e.to_string())?!=1{return Err("Cadastro não encontrado.".into());}
         } else {
-            tx.execute("INSERT INTO financial_metadata(kind,name,name_key,code,active) VALUES(?1,?2,?3,?4,?5)",params![input.kind,label,label.to_lowercase(),input.code,input.active]).map_err(|e|e.to_string())?;
+            tx.execute("INSERT INTO financial_metadata(kind,name,name_key,code,active,profile_id) VALUES(?1,?2,?3,?4,?5,?6)",params![input.kind,label,label.to_lowercase(),input.code,input.active,profile_id]).map_err(|e|e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())
     }
 }
 // Names are resolved within the same transaction as the movement. A failed save
 // cannot leave newly created merchants or intermediaries behind.
-pub(super) fn resolve(
+fn resolve_in(
     c: &Connection,
+    profile_id: i64,
     kind: &str,
     value: &Option<String>,
     previous: Option<i64>,
@@ -127,8 +134,8 @@ pub(super) fn resolve(
     let label = name(value)?;
     let found: Option<(i64, bool)> = c
         .query_row(
-            "SELECT id,active FROM financial_metadata WHERE kind=?1 AND name_key=?2",
-            params![kind, label.to_lowercase()],
+            "SELECT id,active FROM financial_metadata WHERE profile_id=?1 AND kind=?2 AND name_key=?3",
+            params![profile_id, kind, label.to_lowercase()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
@@ -140,17 +147,25 @@ pub(super) fn resolve(
         return Ok(Some(id));
     }
     c.execute(
-        "INSERT INTO financial_metadata(kind,name,name_key) VALUES(?1,?2,?3)",
-        params![kind, label, label.to_lowercase()],
+        "INSERT INTO financial_metadata(kind,name,name_key,profile_id) VALUES(?1,?2,?3,?4)",
+        params![kind, label, label.to_lowercase(), profile_id],
     )
     .map_err(|e| e.to_string())?;
     Ok(Some(c.last_insert_rowid()))
 }
 pub(super) fn write_details(c: &Connection, id: i64, details: &Details) -> Result<(), String> {
+    write_details_in(c, connection_profile_id(c)?, id, details)
+}
+pub(super) fn write_details_in(
+    c: &Connection,
+    profile_id: i64,
+    id: i64,
+    details: &Details,
+) -> Result<(), String> {
     let previous: (Option<i64>, Option<i64>, Option<i64>) = c
         .query_row(
-            "SELECT method_id,merchant_id,intermediary_id FROM transactions WHERE id=?1",
-            [id],
+            "SELECT method_id,merchant_id,intermediary_id FROM transactions WHERE id=?1 AND profile_id=?2",
+            params![id, profile_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(|e| e.to_string())?;
@@ -158,8 +173,8 @@ pub(super) fn write_details(c: &Connection, id: i64, details: &Details) -> Resul
         validate_id(method)?;
         let active: Option<bool> = c
             .query_row(
-                "SELECT active FROM financial_metadata WHERE id=?1 AND kind='method'",
-                [method],
+                "SELECT active FROM financial_metadata WHERE id=?1 AND kind='method' AND profile_id=?2",
+                params![method, profile_id],
                 |r| r.get(0),
             )
             .optional()
@@ -175,17 +190,27 @@ pub(super) fn write_details(c: &Connection, id: i64, details: &Details) -> Resul
     {
         return Err("Modalidade inválida.".into());
     }
-    let merchant = resolve(c, "merchant", &details.merchant, previous.1)?;
-    let intermediary = resolve(c, "intermediary", &details.intermediary, previous.2)?;
-    c.execute("UPDATE transactions SET method_id=?1,merchant_id=?2,channel=?3,intermediary_id=?4 WHERE id=?5",params![details.method_id,merchant,details.channel,intermediary,id]).map_err(|e|e.to_string())?;
+    let merchant = resolve_in(c, profile_id, "merchant", &details.merchant, previous.1)?;
+    let intermediary = resolve_in(
+        c,
+        profile_id,
+        "intermediary",
+        &details.intermediary,
+        previous.2,
+    )?;
+    c.execute("UPDATE transactions SET method_id=?1,merchant_id=?2,channel=?3,intermediary_id=?4 WHERE id=?5 AND profile_id=?6",params![details.method_id,merchant,details.channel,intermediary,id,profile_id]).map_err(|e|e.to_string())?;
     Ok(())
 }
 
 // Read-only validation for new imported records. Catalog creation remains inside
 // the final transaction; preview must never create a merchant or intermediary.
-pub(super) fn validate_new_details(c: &Connection, details: &Details) -> Result<(), String> {
+pub(super) fn validate_new_details_in(
+    c: &Connection,
+    profile_id: i64,
+    details: &Details,
+) -> Result<(), String> {
     if let Some(id) = details.method_id {
-        let valid: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM financial_metadata WHERE id=?1 AND kind='method' AND active=1)", [id], |r| r.get(0)).map_err(|e| e.to_string())?;
+        let valid: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM financial_metadata WHERE id=?1 AND kind='method' AND active=1 AND profile_id=?2)", params![id, profile_id], |r| r.get(0)).map_err(|e| e.to_string())?;
         if !valid {
             return Err("Método inválido ou arquivado. Escolha um método ativo na revisão.".into());
         }
@@ -203,7 +228,7 @@ pub(super) fn validate_new_details(c: &Connection, details: &Details) -> Result<
     ] {
         if let Some(value) = value.as_ref().filter(|v| !v.trim().is_empty()) {
             let label = name(value)?;
-            let archived: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM financial_metadata WHERE kind=?1 AND name_key=?2 AND active=0)", params![kind, label.to_lowercase()], |r| r.get(0)).map_err(|e| e.to_string())?;
+            let archived: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM financial_metadata WHERE kind=?1 AND name_key=?2 AND active=0 AND profile_id=?3)", params![kind, label.to_lowercase(), profile_id], |r| r.get(0)).map_err(|e| e.to_string())?;
             if archived {
                 return Err("Cadastro arquivado. Reative-o antes de importar.".into());
             }
@@ -212,6 +237,7 @@ pub(super) fn validate_new_details(c: &Connection, details: &Details) -> Result<
     Ok(())
 }
 
+// Valida o arquivo de backup inteiro, sem filtrar pelo perfil ativo.
 pub(super) fn validate_backup(c: &Connection) -> Result<(), String> {
     let mut q = c
         .prepare("SELECT name,name_key FROM financial_metadata")
@@ -500,5 +526,87 @@ mod tests {
             assert!(db.prepare_restore(&bad).is_err());
             assert_eq!(serde_json::to_value(db.list_transactions().unwrap()).unwrap(),before);
         }
+    }
+
+    #[test]
+    fn metadata_is_isolated_between_profiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("db.sqlite")).unwrap();
+        db.connection.execute("INSERT INTO accounts(id,name,type,initial_balance) VALUES(1,'Conta','checking',10000)",[]).unwrap();
+        let personal = db.list_profiles().unwrap()[0].id;
+        let method = db.metadata("method", "", false).unwrap().remove(0).id;
+        db.save_metadata(MetadataInput {
+            id: None,
+            kind: "merchant".into(),
+            name: "Loja Pessoal".into(),
+            code: None,
+            active: true,
+        })
+        .unwrap();
+        let merchant = db.metadata("merchant", "", false).unwrap().remove(0).id;
+
+        let business = db
+            .create_profile(crate::persistence::auth::ProfileInput {
+                name: "Empresa".into(),
+                kind: "business".into(),
+            })
+            .unwrap();
+        db.set_active_profile(business.id).unwrap();
+        assert!(db.metadata("method", "", false).unwrap().is_empty());
+        assert!(db.metadata("merchant", "", true).unwrap().is_empty());
+        assert!(db
+            .save_metadata(MetadataInput {
+                id: Some(merchant),
+                kind: "merchant".into(),
+                name: "Invasão".into(),
+                code: None,
+                active: true,
+            })
+            .is_err());
+        db.save_metadata(MetadataInput {
+            id: None,
+            kind: "merchant".into(),
+            name: "Fornecedor Empresa".into(),
+            code: None,
+            active: true,
+        })
+        .unwrap();
+        let business_merchant = db.metadata("merchant", "", false).unwrap().remove(0).id;
+        assert_ne!(business_merchant, merchant);
+        let profile_id = db.active_profile_id().unwrap();
+        assert!(validate_new_details_in(
+            &db.connection,
+            profile_id,
+            &Details {
+                method_id: Some(method),
+                ..Default::default()
+            }
+        )
+        .is_err());
+
+        db.save_account(crate::domain::AccountInput {
+            id: None,
+            name: "Conta Empresa".into(),
+            kind: "checking".into(),
+            initial_balance: 1_000,
+        })
+        .unwrap();
+        let account = db.list_accounts().unwrap()[0].id;
+        let mut invalid = movement();
+        invalid.account_id = account;
+        invalid.details.as_mut().unwrap().method_id = Some(method);
+        invalid.details.as_mut().unwrap().merchant = None;
+        invalid.details.as_mut().unwrap().intermediary = None;
+        assert!(db.write_transaction(invalid).is_err());
+        let mut valid = movement();
+        valid.account_id = account;
+        valid.details = Some(Details::default());
+        db.write_transaction(valid).unwrap();
+
+        db.set_active_profile(personal).unwrap();
+        assert_eq!(db.metadata("method", "", false).unwrap().len(), 8);
+        assert_eq!(db.metadata("merchant", "", false).unwrap().len(), 1);
+        assert_eq!(db.metadata("merchant", "", false).unwrap()[0].id, merchant);
+        assert!(db.list_transactions().unwrap().is_empty());
     }
 }

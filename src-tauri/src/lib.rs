@@ -23,6 +23,15 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::auth_status,
+            commands::auth_setup,
+            commands::auth_login,
+            commands::auth_logout,
+            commands::auth_change_password,
+            commands::list_profiles,
+            commands::create_profile,
+            commands::update_profile,
+            commands::set_active_profile,
             commands::list_attachments,
             commands::add_attachment,
             commands::read_attachment,
@@ -95,5 +104,5 @@ pub fn run() {
             commands::set_category_active,
         ])
         .run(tauri::generate_context!())
-        .expect("Não foi possível iniciar o Dinheirovisky. Verifique o acesso à pasta de dados.");
+        .expect("Não foi possível iniciar o Money26. Verifique o acesso à pasta de dados.");
 }

@@ -56,10 +56,10 @@ fn validate(input: &mut CardInput) -> Result<(), String> {
     }
     Ok(())
 }
-fn read(c: &Connection) -> Result<Vec<Card>, String> {
-    let mut q=c.prepare("SELECT id,name,institution,last_four,brand,credit_limit,closing_day,due_day,default_account_id,active,created_at,updated_at FROM credit_cards ORDER BY active DESC,name,id").map_err(|e|e.to_string())?;
+fn read_filtered(c: &Connection, profile_id: Option<i64>) -> Result<Vec<Card>, String> {
+    let mut q=c.prepare("SELECT id,name,institution,last_four,brand,credit_limit,closing_day,due_day,default_account_id,active,created_at,updated_at FROM credit_cards WHERE (?1 IS NULL OR profile_id=?1) ORDER BY active DESC,name,id").map_err(|e|e.to_string())?;
     let result = q
-        .query_map([], |r| {
+        .query_map([profile_id], |r| {
             Ok(Card {
                 input: CardInput {
                     id: Some(r.get(0)?),
@@ -82,15 +82,19 @@ fn read(c: &Connection) -> Result<Vec<Card>, String> {
         .map_err(|e| e.to_string());
     result
 }
+fn read(c: &Connection, profile_id: i64) -> Result<Vec<Card>, String> {
+    read_filtered(c, Some(profile_id))
+}
 impl Database {
     pub fn list_cards(&self) -> Result<Vec<Card>, String> {
-        read(&self.connection)
+        read(&self.connection, self.active_profile_id()?)
     }
     pub fn save_card(&mut self, mut input: CardInput) -> Result<Vec<Card>, String> {
         validate(&mut input)?;
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         if let Some(account) = input.default_account_id {
-            let allowed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND (active=1 OR id=(SELECT default_account_id FROM credit_cards WHERE id=?2)))",params![account,input.id],|r|r.get(0)).map_err(|e|e.to_string())?;
+            let allowed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND profile_id=?3 AND (active=1 OR id=(SELECT default_account_id FROM credit_cards WHERE id=?2 AND profile_id=?3)))",params![account,input.id,profile_id],|r|r.get(0)).map_err(|e|e.to_string())?;
             if !allowed {
                 return Err(
                     "Escolha uma conta ativa para pagamento ou preserve a conta já vinculada."
@@ -99,36 +103,38 @@ impl Database {
             }
         }
         if let Some(id) = input.id {
-            let changed=tx.execute("UPDATE credit_cards SET name=?1,institution=?2,last_four=?3,brand=?4,credit_limit=?5,closing_day=?6,due_day=?7,default_account_id=?8,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?9",params![input.name,input.institution,input.last_four,input.brand,input.credit_limit,input.closing_day,input.due_day,input.default_account_id,id]).map_err(|e|e.to_string())?;
+            let changed=tx.execute("UPDATE credit_cards SET name=?1,institution=?2,last_four=?3,brand=?4,credit_limit=?5,closing_day=?6,due_day=?7,default_account_id=?8,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?9 AND profile_id=?10",params![input.name,input.institution,input.last_four,input.brand,input.credit_limit,input.closing_day,input.due_day,input.default_account_id,id,profile_id]).map_err(|e|e.to_string())?;
             if changed != 1 {
                 return Err("Cartão não encontrado.".into());
             }
         } else {
-            tx.execute("INSERT INTO credit_cards(name,institution,last_four,brand,credit_limit,closing_day,due_day,default_account_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![input.name,input.institution,input.last_four,input.brand,input.credit_limit,input.closing_day,input.due_day,input.default_account_id]).map_err(|e|e.to_string())?;
+            tx.execute("INSERT INTO credit_cards(name,institution,last_four,brand,credit_limit,closing_day,due_day,default_account_id,profile_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![input.name,input.institution,input.last_four,input.brand,input.credit_limit,input.closing_day,input.due_day,input.default_account_id,profile_id]).map_err(|e|e.to_string())?;
         }
-        let result = read(&tx)?;
+        let result = read(&tx, profile_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(result)
     }
     pub fn set_card_active(&mut self, id: i64, active: bool) -> Result<Vec<Card>, String> {
         validate_id(id)?;
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
-        if tx.execute("UPDATE credit_cards SET active=?1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2",params![active,id]).map_err(|e|e.to_string())?!=1{return Err("Cartão não encontrado.".into());}
-        let result = read(&tx)?;
+        if tx.execute("UPDATE credit_cards SET active=?1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND profile_id=?3",params![active,id,profile_id]).map_err(|e|e.to_string())?!=1{return Err("Cartão não encontrado.".into());}
+        let result = read(&tx, profile_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(result)
     }
     pub fn delete_card(&mut self, id: i64) -> Result<Vec<Card>, String> {
         validate_id(id)?;
+        let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         if tx
-            .execute("DELETE FROM credit_cards WHERE id=?1", [id])
+            .execute("DELETE FROM credit_cards WHERE id=?1 AND profile_id=?2", params![id, profile_id])
             .map_err(|_| "Não é possível excluir cartão com vínculos. Arquive-o.")?
             != 1
         {
             return Err("Cartão não encontrado.".into());
         }
-        let result = read(&tx)?;
+        let result = read(&tx, profile_id)?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(result)
     }
@@ -147,13 +153,16 @@ impl Database {
     }
 }
 pub(super) fn validate_backup(c: &Connection) -> Result<(), String> {
-    for card in read(c)? {
+    for card in read_filtered(c, None)? {
         let original = serde_json::to_value(&card.input).map_err(|e| e.to_string())?;
         let mut input = card.input;
         validate(&mut input)?;
         if serde_json::to_value(input).map_err(|e| e.to_string())? != original {
             return Err("Dados de cartão não normalizados no backup.".into());
         }
+    }
+    if c.prepare("SELECT 1 FROM credit_cards k LEFT JOIN accounts a ON a.id=k.default_account_id WHERE k.default_account_id IS NOT NULL AND (a.id IS NULL OR a.profile_id!=k.profile_id)").map_err(|e|e.to_string())?.exists([]).map_err(|e|e.to_string())? {
+        return Err("Conta de pagamento de cartão incompatível no backup.".into());
     }
     Ok(())
 }

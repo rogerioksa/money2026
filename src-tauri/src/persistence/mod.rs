@@ -1,5 +1,6 @@
 pub mod alerts;
 pub mod attachments;
+pub mod auth;
 pub mod backup;
 pub mod budgets;
 pub mod card_imports;
@@ -13,6 +14,8 @@ pub mod metadata;
 mod migrations;
 #[cfg(test)]
 mod performance_tests;
+#[cfg(test)]
+mod profile_tests;
 pub mod planning;
 pub mod purchases;
 pub mod report_analysis;
@@ -38,6 +41,10 @@ pub struct Database {
 }
 
 impl Database {
+    pub(crate) fn active_profile_id(&self) -> Result<i64, String> {
+        Ok(crate::persistence::auth::active_profile_id(&self.connection)?.unwrap_or(1))
+    }
+
     pub fn open(path: &Path) -> Result<Self, Box<dyn Error>> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;

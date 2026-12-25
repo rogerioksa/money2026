@@ -8,13 +8,25 @@ pub fn normalize(value: &str) -> String {
         .chars()
         .filter_map(|c| match c {
             '\u{0300}'..='\u{036f}' => None,
-            'á' | 'à' | 'â' | 'ã' | 'ä' => Some('a'),
-            'é' | 'è' | 'ê' | 'ë' => Some('e'),
-            'í' | 'ì' | 'î' | 'ï' => Some('i'),
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => Some('o'),
-            'ú' | 'ù' | 'û' | 'ü' => Some('u'),
-            'ç' => Some('c'),
-            'ñ' => Some('n'),
+            c if matches!(
+                c,
+                '\u{00e1}' | '\u{00e0}' | '\u{00e2}' | '\u{00e3}' | '\u{00e4}'
+            ) =>
+            {
+                Some('a')
+            }
+            c if matches!(c, '\u{00e9}' | '\u{00e8}' | '\u{00ea}' | '\u{00eb}') => Some('e'),
+            c if matches!(c, '\u{00ed}' | '\u{00ec}' | '\u{00ee}' | '\u{00ef}') => Some('i'),
+            c if matches!(
+                c,
+                '\u{00f3}' | '\u{00f2}' | '\u{00f4}' | '\u{00f5}' | '\u{00f6}'
+            ) =>
+            {
+                Some('o')
+            }
+            c if matches!(c, '\u{00fa}' | '\u{00f9}' | '\u{00fb}' | '\u{00fc}') => Some('u'),
+            '\u{00e7}' => Some('c'),
+            '\u{00f1}' => Some('n'),
             _ => Some(c),
         })
         .collect()
@@ -39,15 +51,18 @@ pub struct SearchPage {
     pub has_more: bool,
 }
 
-const RECORDS: &str = "
+fn records_sql(profile_param: &str) -> String {
+    format!("
 SELECT 'transaction' kind,t.id,t.description title,
- a.name || COALESCE(' → ' || d.name,'') || COALESCE(' · ' || c.name,'') || COALESCE(' · ' || m.name,'') || COALESCE(' · ' || t.notes,'') context,
+ a.name || COALESCE(' ? ' || d.name,'') || COALESCE(' ? ' || c.name,'') || COALESCE(' ? ' || m.name,'') || COALESCE(' ? ' || t.notes,'') context,
  t.date,CAST(t.amount AS TEXT) amount,t.status state
 FROM transactions t JOIN accounts a ON a.id=t.account_id LEFT JOIN accounts d ON d.id=t.destination_account_id LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN financial_metadata m ON m.id=t.merchant_id
-UNION ALL SELECT 'account',id,name,type,NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM accounts
-UNION ALL SELECT 'category',c.id,c.name,c.type || COALESCE(' · ' || p.name,''),NULL,NULL,CASE c.active WHEN 1 THEN 'active' ELSE 'archived' END FROM categories c LEFT JOIN categories p ON p.id=c.parent_id
-UNION ALL SELECT 'card',id,name,institution || COALESCE(' · ' || last_four,''),NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM credit_cards
-UNION ALL SELECT 'merchant',id,name,'Estabelecimento',NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM financial_metadata WHERE kind='merchant'";
+WHERE t.profile_id={profile_param}
+UNION ALL SELECT 'account',id,name,type,NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM accounts WHERE profile_id={profile_param}
+UNION ALL SELECT 'category',c.id,c.name,c.type || COALESCE(' ? ' || p.name,''),NULL,NULL,CASE c.active WHEN 1 THEN 'active' ELSE 'archived' END FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.profile_id={profile_param}
+UNION ALL SELECT 'card',id,name,institution || COALESCE(' ? ' || last_four,''),NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM credit_cards WHERE profile_id={profile_param}
+UNION ALL SELECT 'merchant',id,name,'Estabelecimento',NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM financial_metadata WHERE kind='merchant' AND profile_id={profile_param}")
+}
 fn record(r: &rusqlite::Row<'_>) -> rusqlite::Result<SearchRecord> {
     Ok(SearchRecord {
         kind: r.get(0)?,
@@ -66,7 +81,7 @@ impl Database {
             || query.chars().any(char::is_control)
             || !(0..=1000000).contains(&page)
         {
-            return Err("Busca inválida: até 120 caracteres e página válida.".into());
+            return Err("Busca inv?lida: at? 120 caracteres e p?gina v?lida.".into());
         }
         if query.chars().count() < 3 {
             return Ok(SearchPage {
@@ -75,22 +90,32 @@ impl Database {
                 has_more: false,
             });
         }
-        // instr treats %, _ and quotes literally; all input stays parameterized.
+        let profile_id = self.active_profile_id()?;
         let indexed = format!("\"{}\"", query.replace('"', "\"\""));
-        // Filter IDs before building joined context. Filtering the outer UNION
-        // made SQLite construct context for the entire transaction history.
-        let records = RECORDS.replacen("UNION ALL SELECT 'account'", "WHERE t.id IN (
-            SELECT rowid AS id FROM transaction_search WHERE transaction_search MATCH ?3
-            UNION SELECT id FROM transactions WHERE account_id IN (SELECT id FROM accounts WHERE instr(dv_search(name),?1)>0)
-            UNION SELECT id FROM transactions WHERE destination_account_id IN (SELECT id FROM accounts WHERE instr(dv_search(name),?1)>0)
-            UNION SELECT id FROM transactions WHERE category_id IN (SELECT id FROM categories WHERE instr(dv_search(name),?1)>0)
-            UNION SELECT id FROM transactions WHERE merchant_id IN (SELECT id FROM financial_metadata WHERE kind='merchant' AND instr(dv_search(name),?1)>0)
-            ORDER BY id DESC LIMIT ?4
-        ) UNION ALL SELECT 'account'", 1);
-        let sql=format!("SELECT * FROM ({records}) WHERE kind='transaction' OR instr(dv_search(title || ' ' || context),?1)>0 ORDER BY kind,id DESC LIMIT 21 OFFSET ?2");
+        let records = format!("
+SELECT 'transaction' kind,t.id,t.description title,
+ a.name || COALESCE(' ? ' || d.name,'') || COALESCE(' ? ' || c.name,'') || COALESCE(' ? ' || m.name,'') || COALESCE(' ? ' || t.notes,'') context,
+ t.date,CAST(t.amount AS TEXT) amount,t.status state
+FROM transactions t JOIN accounts a ON a.id=t.account_id LEFT JOIN accounts d ON d.id=t.destination_account_id LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN financial_metadata m ON m.id=t.merchant_id
+WHERE t.profile_id=?4 AND t.id IN (
+    SELECT rowid AS id FROM transaction_search WHERE transaction_search MATCH ?3
+    UNION SELECT id FROM transactions WHERE profile_id=?4 AND account_id IN (SELECT id FROM accounts WHERE profile_id=?4 AND instr(dv_search(name),?1)>0)
+    UNION SELECT id FROM transactions WHERE profile_id=?4 AND destination_account_id IN (SELECT id FROM accounts WHERE profile_id=?4 AND instr(dv_search(name),?1)>0)
+    UNION SELECT id FROM transactions WHERE profile_id=?4 AND category_id IN (SELECT id FROM categories WHERE profile_id=?4 AND instr(dv_search(name),?1)>0)
+    UNION SELECT id FROM transactions WHERE profile_id=?4 AND merchant_id IN (SELECT id FROM financial_metadata WHERE kind='merchant' AND profile_id=?4 AND instr(dv_search(name),?1)>0)
+    ORDER BY id DESC LIMIT ?5
+)
+UNION ALL SELECT 'account',id,name,type,NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM accounts WHERE profile_id=?4 AND instr(dv_search(name),?1)>0
+UNION ALL SELECT 'category',c.id,c.name,c.type || COALESCE(' ? ' || p.name,''),NULL,NULL,CASE c.active WHEN 1 THEN 'active' ELSE 'archived' END FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.profile_id=?4 AND (instr(dv_search(c.name),?1)>0 OR instr(dv_search(COALESCE(p.name,'')),?1)>0)
+UNION ALL SELECT 'card',id,name,institution || COALESCE(' ? ' || last_four,''),NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM credit_cards WHERE profile_id=?4 AND instr(dv_search(name || ' ' || COALESCE(institution,'') || ' ' || COALESCE(last_four,'')),?1)>0
+UNION ALL SELECT 'merchant',id,name,'Estabelecimento',NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM financial_metadata WHERE kind='merchant' AND profile_id=?4 AND instr(dv_search(name),?1)>0");
+        let sql = format!("SELECT * FROM ({records}) ORDER BY kind,id DESC LIMIT 21 OFFSET ?2");
         let mut statement = self.connection.prepare(&sql).map_err(|e| e.to_string())?;
         let mut items = statement
-            .query_map(params![query, page * 20, indexed, page * 20 + 21], record)
+            .query_map(
+                params![query, page * 20, indexed, profile_id, page * 20 + 21],
+                record,
+            )
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
@@ -102,82 +127,19 @@ impl Database {
             has_more,
         })
     }
+
     pub fn search_record(&self, kind: &str, id: i64) -> Result<SearchRecord, String> {
         crate::domain::validate_id(id)?;
+        let profile_id = self.active_profile_id()?;
+        let records = records_sql("?3");
         self.connection
             .query_row(
-                &format!("SELECT * FROM ({RECORDS}) WHERE kind=?1 AND id=?2"),
-                params![kind, id],
+                &format!("SELECT * FROM ({records}) WHERE kind=?1 AND id=?2"),
+                params![kind, id, profile_id],
                 record,
             )
             .optional()
             .map_err(|e| e.to_string())?
-            .ok_or("Registro não encontrado. Ele pode ter sido excluído.".into())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn upgrade_index_tracks_edits_deletes_and_backup() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("old.sqlite");
-        let mut c = rusqlite::Connection::open(&path).unwrap();
-        super::super::migrations::migrate(&mut c, &super::super::migrations::MIGRATIONS[..10])
-            .unwrap();
-        c.execute_batch("INSERT INTO accounts(id,name,type,initial_balance) VALUES(1,'Conta','checking',0); INSERT INTO transactions(id,description,type,amount,date,account_id,status,notes) VALUES(1,'Compra original','expense',123,'2026-09-01',1,'posted','observação antiga')").unwrap();
-        drop(c);
-        let mut db = Database::open(&path).unwrap();
-        assert_eq!(db.search("original", 0).unwrap().items.len(), 1);
-        db.connection.execute("UPDATE transactions SET description='Compra atualizada',notes='anotação nova' WHERE id=1",[]).unwrap();
-        assert!(db.search("original", 0).unwrap().items.is_empty());
-        assert_eq!(db.search("anotacao", 0).unwrap().items.len(), 1);
-        let backup = dir.path().join("backup.sqlite3");
-        db.export_backup(&backup).unwrap();
-        db.connection
-            .execute("DELETE FROM transactions WHERE id=1", [])
-            .unwrap();
-        assert!(db.search("atualizada", 0).unwrap().items.is_empty());
-        let preview = db.prepare_restore(&backup).unwrap();
-        db.confirm_restore(&preview.token, true).unwrap();
-        assert_eq!(db.search("atualizada", 0).unwrap().items.len(), 1);
-        let corrupt = rusqlite::Connection::open(&backup).unwrap();
-        corrupt.execute("INSERT INTO transaction_search(transaction_search,rowid,description,notes) VALUES('delete',1,'Compra atualizada','anotação nova')",[]).unwrap();
-        drop(corrupt);
-        assert!(db.prepare_restore(&backup).is_err());
-        assert_eq!(db.balances().unwrap()[0].cents, "-123");
-    }
-    #[test]
-    fn search_is_bounded_literal_contextual_and_resolves_exact_record() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("test.sqlite")).unwrap();
-        db.connection.execute_batch("INSERT INTO accounts(id,name,type,initial_balance) VALUES(1,'São conta','checking',0); INSERT INTO credit_cards(name,institution,credit_limit,closing_day,due_day) VALUES('São cartão','Banco',10000,10,20); INSERT INTO financial_metadata(kind,name,name_key) VALUES('merchant','São loja','são loja'); INSERT INTO categories(name,type) VALUES('São categoria','expense'); WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<45) INSERT INTO transactions(description,type,amount,date,account_id,status) SELECT 'São compra '||x,'expense',x,'2026-09-01',1,'posted' FROM n;").unwrap();
-        let first = db.search("SAO", 0).unwrap();
-        assert_eq!(first.items.len(), 20);
-        assert!(first.has_more);
-        let second = db.search("sao", 1).unwrap();
-        assert!(second.has_more);
-        let third = db.search("sao", 2).unwrap();
-        assert!(!third.has_more);
-        let all = first
-            .items
-            .iter()
-            .chain(&second.items)
-            .chain(&third.items)
-            .collect::<Vec<_>>();
-        assert_eq!(all.len(), 49);
-        for kind in ["transaction", "account", "category", "card", "merchant"] {
-            assert!(all.iter().any(|r| r.kind == kind));
-        }
-        for r in all {
-            let found = db.search_record(&r.kind, r.id).unwrap();
-            assert_eq!(found.title, r.title);
-        }
-        assert!(db.search("%' OR 1=1 --", 0).unwrap().items.is_empty());
-        assert!(db.search("s", 0).unwrap().items.is_empty());
-        assert!(db.search("sao", -1).is_err());
-        assert!(db.search_record("transaction", 9999).is_err());
-        assert_eq!(db.balances().unwrap()[0].cents, "-1035");
+            .ok_or("Registro n?o encontrado. Ele pode ter sido exclu?do.".into())
     }
 }

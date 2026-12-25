@@ -222,3 +222,48 @@ fn adjustments_archived_accounts_backup_and_invalid_data() {
     assert!(db.prepare_restore(&backup).is_err());
     assert_eq!(db.balances().unwrap()[0].cents, "98900");
 }
+#[test]
+fn invoice_events_are_isolated_between_profiles() {
+    use crate::persistence::auth::ProfileInput;
+    let (_dir, mut db, purchase, invoice) = setup();
+    let event_id = db
+        .save_invoice_event(event(invoice, "profile1-payment", "payment", 1000))
+        .unwrap();
+    assert_eq!(read(&db.connection, invoice).unwrap().len(), 1);
+    let business = db
+        .create_profile(ProfileInput {
+            name: "Empresa".into(),
+            kind: "business".into(),
+        })
+        .unwrap();
+    db.set_active_profile(business.id).unwrap();
+    assert!(read(&db.connection, invoice).unwrap().is_empty());
+    assert_eq!(totals(&db.connection, invoice).unwrap().remaining(), 0);
+    assert!(db.void_invoice_event(event_id).is_err());
+    assert!(db
+        .save_invoice_event(event(invoice, "profile2-payment", "payment", 100))
+        .is_err());
+    let mut forged = event(invoice, "profile2-payment", "payment", 100);
+    forged.id = Some(event_id);
+    assert!(db.save_invoice_event(forged).is_err());
+    db.connection
+        .execute_batch("INSERT INTO accounts(id,name,type,initial_balance,profile_id) VALUES(3,'Conta Empresa','checking',50000,2); INSERT INTO credit_cards(id,name,institution,credit_limit,closing_day,due_day,profile_id) VALUES(2,'Cartão Empresa','Banco',10000,31,10,2); INSERT INTO card_invoices(id,card_id,month,closing_day,due_day,closing_date,due_date,profile_id) VALUES(2,2,'2024-02',31,10,'2024-02-29','2024-03-10',2); INSERT INTO card_purchases(id,card_id,description,date,amount,installment_count,profile_id) VALUES(2,2,'Compra Empresa','2024-02-20',1000,1,2); INSERT INTO card_installments(purchase_id,invoice_id,number,amount,profile_id) VALUES(2,2,1,1000,2);")
+        .unwrap();
+    let mut own = event(2, "profile2-own-payment", "payment", 500);
+    own.account_id = Some(3);
+    let own_id = db.save_invoice_event(own.clone()).unwrap();
+    assert_eq!(read(&db.connection, 2).unwrap().len(), 1);
+    // References to profile 1's purchase/account must be rejected even for a profile 2 invoice.
+    let mut foreign_ref = event(2, "profile2-foreign-refund", "refund", 100);
+    foreign_ref.purchase_id = Some(purchase);
+    assert!(db.save_invoice_event(foreign_ref).is_err());
+    let mut foreign_account = event(2, "profile2-foreign-account", "payment", 100);
+    foreign_account.account_id = Some(1);
+    assert!(db.save_invoice_event(foreign_account).is_err());
+    db.set_active_profile(1).unwrap();
+    assert_eq!(read(&db.connection, invoice).unwrap().len(), 1);
+    assert_eq!(read(&db.connection, invoice).unwrap()[0].input.id, Some(event_id));
+    assert!(db.void_invoice_event(own_id).is_err());
+    assert!(read(&db.connection, 2).unwrap().is_empty());
+    validate_backup(&db.connection).unwrap();
+}

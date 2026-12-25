@@ -28,7 +28,7 @@ export const navigationGroups = [
         title: "Backup e restauração",
       },
       { id: "settings", label: "Configurações", title: "Configurações" },
-      { id: "about", label: "Sobre", title: "Sobre o Dinheirovisky" },
+      { id: "about", label: "Sobre", title: "Sobre o Money26" },
     ],
   },
 ] as const;

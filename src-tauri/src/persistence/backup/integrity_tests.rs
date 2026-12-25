@@ -68,7 +68,7 @@ fn rejects_invalid_ids_text_dates_and_catalog_rules() {
 const SERIES: &str = "INSERT INTO recurrences(id,frequency,interval,start_date) VALUES(1,'monthly',1,'2026-01-31');
     INSERT INTO recurrence_templates(recurrence_id,description,amount,type,account_id,next_index) VALUES(1,'Series',100,'expense',1,1);
     UPDATE transactions SET recurrence_id=1;
-    INSERT INTO recurrence_occurrences VALUES(1,'2026-01-31',1);";
+    INSERT INTO recurrence_occurrences(recurrence_id,occurrence_date,transaction_id,profile_id) VALUES(1,'2026-01-31',1,1);";
 
 #[test]
 fn rejects_invalid_recurrence_calendars_cursors_and_ledger_links() {
@@ -85,13 +85,13 @@ fn rejects_invalid_recurrence_calendars_cursors_and_ledger_links() {
         "UPDATE transactions SET recurrence_id=NULL;",
         "DELETE FROM recurrence_occurrences;",
         "DELETE FROM recurrence_templates;",
-        "INSERT INTO recurrence_occurrences VALUES(1,'2026-02-28',1); UPDATE recurrence_templates SET next_index=2;",
+        "INSERT INTO recurrence_occurrences(recurrence_id,occurrence_date,transaction_id,profile_id) VALUES(1,'2026-02-28',1,1); UPDATE recurrence_templates SET next_index=2;",
     ] { rejects_without_changes(&format!("{SERIES}{mutation}")); }
 }
 
 #[test]
 fn rejects_invalid_import_metadata_and_entry_ids() {
-    let base = "INSERT INTO import_batches VALUES('confirmation-0001','0000000000000000000000000000000000000000000000000000000000000000',1,'2026-01-01');
+    let base = "INSERT INTO import_batches(request_id,payload_hash,imported_count,created_at,profile_id) VALUES('confirmation-0001','0000000000000000000000000000000000000000000000000000000000000000',1,'2026-01-01',1);
         INSERT INTO import_entries(id,batch_id,account_id,external_id,transaction_id) VALUES(1,'confirmation-0001',1,'external',1);";
     for mutation in [
         "UPDATE import_entries SET id=9007199254740992;",

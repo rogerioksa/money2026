@@ -7,6 +7,7 @@ pub struct Storage {
     pub database: Option<Database>,
     error: Option<String>,
     recovery: Option<(Database, tempfile::TempDir)>,
+    pub authenticated: bool,
 }
 
 #[derive(Serialize)]
@@ -45,6 +46,7 @@ impl Storage {
             database: None,
             error: None,
             recovery: None,
+            authenticated: false,
         }
     }
     pub fn retry(&mut self) -> StorageStatus {
@@ -53,14 +55,14 @@ impl Storage {
             let result = (|| {
                 let directory = self.directory.as_ref().map_err(Clone::clone)?;
                 let marker = directory.join("active-database.txt");
-                let name = match fs::read_to_string(marker) {
+                let name = match fs::read_to_string(&marker) {
                     Ok(name) if name.starts_with("recovered-") && name.ends_with(".sqlite3") && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') => name,
                     Ok(_) => return Err("Referência do banco inválida. Recupere um backup; os arquivos existentes serão preservados.".into()),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => "dinheirovisk.sqlite3".into(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => "money26.sqlite3".into(),
                     Err(e) => return Err(message(e)),
                 };
                 let path = directory.join(&name);
-                if name != "dinheirovisk.sqlite3" && !path.is_file() {
+                if name != "money26.sqlite3" && !path.is_file() {
                     return Err("O banco recuperado não foi encontrado. Verifique a pasta ou recupere outro backup.".into());
                 }
                 Database::open(&path).map_err(message)
@@ -127,6 +129,7 @@ impl Storage {
         self.database = Some(opened);
         self.error = None;
         self.recovery = None;
+        self.authenticated = false;
         Ok(())
     }
 }
@@ -137,14 +140,14 @@ mod tests {
     #[test]
     fn recovery_preserves_invalid_original_and_reopens_new_database() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("dinheirovisk.sqlite3");
+        let path = dir.path().join("money26.sqlite3");
         fs::write(&path, b"invalid original").unwrap();
         let mut storage = Storage::new(Ok(dir.path().into()));
         assert!(!storage.retry().ready);
         assert_eq!(fs::read(&path).unwrap(), b"invalid original");
         // Sidecars must remain untouched by recovery, even when not valid SQLite.
-        fs::write(dir.path().join("dinheirovisk.sqlite3-wal"), b"original wal").unwrap();
-        fs::write(dir.path().join("dinheirovisk.sqlite3-shm"), b"original shm").unwrap();
+        fs::write(dir.path().join("money26.sqlite3-wal"), b"original wal").unwrap();
+        fs::write(dir.path().join("money26.sqlite3-shm"), b"original shm").unwrap();
         let source_dir = tempfile::tempdir().unwrap();
         let source = Database::open(&source_dir.path().join("source.sqlite3")).unwrap();
         let backup = source_dir.path().join("backup.sqlite3");
@@ -160,11 +163,11 @@ mod tests {
         storage.confirm(&preview.token, true).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"invalid original");
         assert_eq!(
-            fs::read(dir.path().join("dinheirovisk.sqlite3-wal")).unwrap(),
+            fs::read(dir.path().join("money26.sqlite3-wal")).unwrap(),
             b"original wal"
         );
         assert_eq!(
-            fs::read(dir.path().join("dinheirovisk.sqlite3-shm")).unwrap(),
+            fs::read(dir.path().join("money26.sqlite3-shm")).unwrap(),
             b"original shm"
         );
         assert_eq!(fs::read(&backup).unwrap(), bytes);
@@ -184,7 +187,7 @@ mod tests {
         fs::write(dir.path().join("active-database.txt"), "../outside.sqlite3").unwrap();
         let mut storage = Storage::new(Ok(dir.path().into()));
         assert!(!storage.retry().ready);
-        assert!(!dir.path().join("dinheirovisk.sqlite3").exists());
+        assert!(!dir.path().join("money26.sqlite3").exists());
         fs::write(
             dir.path().join("active-database.txt"),
             "recovered-missing.sqlite3",
@@ -204,7 +207,7 @@ mod tests {
     #[test]
     fn failed_publication_preserves_original_and_can_be_retried() {
         let dir = tempfile::tempdir().unwrap();
-        let original = dir.path().join("dinheirovisk.sqlite3");
+        let original = dir.path().join("money26.sqlite3");
         fs::write(&original, b"original").unwrap();
         let source_dir = tempfile::tempdir().unwrap();
         let source = Database::open(&source_dir.path().join("source.sqlite3")).unwrap();
