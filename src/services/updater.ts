@@ -9,7 +9,7 @@ export type UpdateState =
   | { status: "error"; message: string };
 
 export async function checkForUpdate(): Promise<UpdateState> {
-  if (!isTauri()) return { status: "error", message: "Atualiza??o dispon?vel apenas no app desktop." };
+  if (!isTauri()) return { status: "error", message: "Atualização disponível apenas no app desktop." };
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
@@ -23,7 +23,7 @@ export async function checkForUpdate(): Promise<UpdateState> {
 export async function installUpdate(
   onProgress?: (downloaded: number, total: number | null) => void,
 ): Promise<UpdateState> {
-  if (!isTauri()) return { status: "error", message: "Atualiza??o dispon?vel apenas no app desktop." };
+  if (!isTauri()) return { status: "error", message: "Atualização disponível apenas no app desktop." };
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const { relaunch } = await import("@tauri-apps/plugin-process");

@@ -19,6 +19,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0015_auth_profiles.sql"),
     include_str!("../../migrations/0016_profile_scope.sql"),
     include_str!("../../migrations/0017_profile_scope_constraints.sql"),
+    include_str!("../../migrations/0018_erp.sql"),
+    include_str!("../../migrations/0019_company_mei.sql"),
 ];
 
 pub(super) fn migrate(
@@ -108,11 +110,19 @@ mod tests {
         let mut broken = MIGRATIONS.to_vec();
         broken.push("CREATE TABLE temporary_table (id INTEGER); INVALID SQL;");
         assert!(migrate(&mut connection, &broken).is_err());
-        // A migração quebrada não deve ser registrada; as anteriores válidas permanecem.
+        // A migração quebrada não deve ser registrada. Migrações marcadas com
+        // `fk_off_rebuild` são confirmadas isoladamente (barreira transacional);
+        // as migrações normais seguintes rodam no lote seguinte e são revertidas
+        // junto com a migração quebrada.
+        let last_rebuild = MIGRATIONS
+            .iter()
+            .rposition(|m| m.starts_with("-- money26:fk_off_rebuild"))
+            .map(|index| index + 1)
+            .unwrap_or(0);
         let applied: i64 = connection
             .query_row("SELECT count(*) FROM schema_migrations", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(applied, MIGRATIONS.len() as i64);
+        assert_eq!(applied, last_rebuild as i64);
         let probe: i64 = connection
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='temporary_table'",

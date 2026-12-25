@@ -26,8 +26,14 @@ import { SearchRecordDetail } from "./SearchRecordDetail";
 import type { SearchRecord, SearchKind } from "../services/search";
 import type { PlanningOrigin } from "../services/commitments";
 import { ConsumptionComparison } from "../features/planning/ConsumptionComparison";
-import { ErpModulePage, ERP_MODULES } from "../features/erp/ErpModulePage";
 import { MeiReportPage } from "../features/erp/MeiReportPage";
+import { ErpPartnersPage } from "../features/erp/ErpPartnersPage";
+import { ErpProductsPage } from "../features/erp/ErpProductsPage";
+import { ErpSalesPage } from "../features/erp/ErpSalesPage";
+import { ErpPurchasesPage } from "../features/erp/ErpPurchasesPage";
+import { ErpNfePage } from "../features/erp/ErpNfePage";
+import { ErpBillingsPage } from "../features/erp/ErpBillingsPage";
+import { ErpBusinessOnly } from "../features/erp/ErpCommon";
 import { useProfile } from "./AuthGate";
 const searchPages: Record<SearchKind, Page> = {
   transaction: "transactions",
@@ -134,7 +140,7 @@ export function App() {
       <main id="content" tabIndex={-1} data-page={page}>
         {update.status === "available" && (
           <p role="status" className="update-banner">
-            Nova vers?o dispon?vel: <strong>v{update.version}</strong>.{" "}
+            Nova versão disponível: <strong>v{update.version}</strong>.{" "}
             <button className="action primary" type="button" onClick={() => void (async () => {
               const v = update.status === "available" ? update.version : "";
               setUpdate({ status: "installing", version: v });
@@ -269,27 +275,19 @@ export function App() {
         ) : page === "categories" ? (
           <CategoriesPage />
         ) : page === "erp-mei-report" ? (
-          profile.active?.kind === "business" ? (
-            <MeiReportPage />
-          ) : (
-            <section className="card" aria-label="M?dulo empresarial">
-              <h2>M?dulo empresarial</h2>
-              <p className="intro">Este m?dulo est? dispon?vel apenas no perfil Empresa. Troque o perfil na barra superior.</p>
-            </section>
-          )
-        ) : page.startsWith("erp-") ? (
-          profile.active?.kind === "business" ? (
-            <ErpModulePage
-              title={ERP_MODULES[page as keyof typeof ERP_MODULES].title}
-              description={ERP_MODULES[page as keyof typeof ERP_MODULES].description}
-              items={[...ERP_MODULES[page as keyof typeof ERP_MODULES].items]}
-            />
-          ) : (
-            <section className="card" aria-label="M?dulo empresarial">
-              <h2>M?dulo empresarial</h2>
-              <p className="intro">Este m?dulo est? dispon?vel apenas no perfil Empresa. Troque o perfil na barra superior.</p>
-            </section>
-          )
+          profile.active?.kind === "business" ? <MeiReportPage /> : <ErpBusinessOnly />
+        ) : page === "erp-partners" ? (
+          profile.active?.kind === "business" ? <ErpPartnersPage /> : <ErpBusinessOnly />
+        ) : page === "erp-sales" ? (
+          profile.active?.kind === "business" ? <ErpSalesPage /> : <ErpBusinessOnly />
+        ) : page === "erp-purchases" ? (
+          profile.active?.kind === "business" ? <ErpPurchasesPage /> : <ErpBusinessOnly />
+        ) : page === "erp-stock" ? (
+          profile.active?.kind === "business" ? <ErpProductsPage /> : <ErpBusinessOnly />
+        ) : page === "erp-nfe" ? (
+          profile.active?.kind === "business" ? <ErpNfePage /> : <ErpBusinessOnly />
+        ) : page === "erp-billing" ? (
+          profile.active?.kind === "business" ? <ErpBillingsPage /> : <ErpBusinessOnly />
         ) : (
           <section className="about" aria-label="Informações da aplicação">
             <p className="brand-tagline">Seu bolso agradece.</p>

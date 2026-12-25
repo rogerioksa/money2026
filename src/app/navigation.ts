@@ -41,7 +41,7 @@ const personalGroups: NavGroup[] = [
 const erpGroup: NavGroup = {
   label: "ERP Empresa",
   items: [
-    { id: "erp-mei-report", label: "Relat?rio MEI", title: "Relat?rio Mensal MEI" },
+    { id: "erp-mei-report", label: "Relatório MEI", title: "Relatório Mensal MEI" },
     { id: "erp-partners", label: "Clientes/Fornecedores", title: "Clientes e Fornecedores" },
     { id: "erp-sales", label: "Vendas", title: "Vendas" },
     { id: "erp-purchases", label: "Compras", title: "Compras" },

@@ -33,7 +33,7 @@ export function computeTotals(input: MeiReportInput) {
 
 export async function generateMeiReportPdf(input: MeiReportInput): Promise<Uint8Array> {
   const res = await fetch("/templates/relatorio-mei.pdf");
-  if (!res.ok) throw new Error("N?o foi poss?vel carregar o modelo do relat?rio MEI.");
+  if (!res.ok) throw new Error("Não foi possível carregar o modelo do relatório MEI.");
   const template = await res.arrayBuffer();
   const pdf = await PDFDocument.load(template);
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -50,7 +50,7 @@ export async function generateMeiReportPdf(input: MeiReportInput): Promise<Uint8
     page.drawText(text, { x: rightX - w, y, size, font, color: rgb(0, 0, 0) });
   };
 
-  // Cabe?alho
+  // Cabeçalho
   draw(input.cnpj, 90, 729);
   draw(input.empreendedor, 190, 702);
   draw(input.periodo, 160, 675);

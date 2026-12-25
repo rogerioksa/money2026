@@ -902,3 +902,250 @@ pub async fn set_active_profile(
     })
     .await
 }
+
+
+// ERP Empresa (baseado no ERP Aberto, local-first; disponível apenas no perfil Empresa).
+#[tauri::command]
+pub async fn list_erp_partners(
+    database: State<'_, SharedDatabase>,
+) -> Result<Vec<crate::persistence::erp::ErpPartner>, String> {
+    with_database(database, |db| db.list_erp_partners()).await
+}
+#[tauri::command]
+pub async fn save_erp_partner(
+    database: State<'_, SharedDatabase>,
+    input: crate::persistence::erp::ErpPartnerInput,
+) -> Result<Vec<crate::persistence::erp::ErpPartner>, String> {
+    with_database(database, move |db| db.save_erp_partner(input)).await
+}
+#[tauri::command]
+pub async fn set_erp_partner_active(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+    active: bool,
+) -> Result<Vec<crate::persistence::erp::ErpPartner>, String> {
+    with_database(database, move |db| db.set_erp_partner_active(id, active)).await
+}
+#[tauri::command]
+pub async fn delete_erp_partner(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+) -> Result<Vec<crate::persistence::erp::ErpPartner>, String> {
+    with_database(database, move |db| db.delete_erp_partner(id)).await
+}
+
+#[tauri::command]
+pub async fn list_erp_products(
+    database: State<'_, SharedDatabase>,
+) -> Result<Vec<crate::persistence::erp::ErpProduct>, String> {
+    with_database(database, |db| db.list_erp_products()).await
+}
+#[tauri::command]
+pub async fn save_erp_product(
+    database: State<'_, SharedDatabase>,
+    input: crate::persistence::erp::ErpProductInput,
+) -> Result<Vec<crate::persistence::erp::ErpProduct>, String> {
+    with_database(database, move |db| db.save_erp_product(input)).await
+}
+#[tauri::command]
+pub async fn set_erp_product_active(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+    active: bool,
+) -> Result<Vec<crate::persistence::erp::ErpProduct>, String> {
+    with_database(database, move |db| db.set_erp_product_active(id, active)).await
+}
+#[tauri::command]
+pub async fn delete_erp_product(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+) -> Result<Vec<crate::persistence::erp::ErpProduct>, String> {
+    with_database(database, move |db| db.delete_erp_product(id)).await
+}
+
+#[tauri::command]
+pub async fn list_erp_stock_movements(
+    database: State<'_, SharedDatabase>,
+) -> Result<Vec<crate::persistence::erp::ErpStockMovement>, String> {
+    with_database(database, |db| db.list_erp_stock_movements()).await
+}
+#[tauri::command]
+pub async fn add_erp_stock_movement(
+    database: State<'_, SharedDatabase>,
+    input: crate::persistence::erp::ErpStockMovementInput,
+) -> Result<Vec<crate::persistence::erp::ErpStockMovement>, String> {
+    with_database(database, move |db| db.add_erp_stock_movement(input)).await
+}
+
+#[tauri::command]
+pub async fn list_erp_sales(
+    database: State<'_, SharedDatabase>,
+) -> Result<Vec<crate::persistence::erp::ErpSale>, String> {
+    with_database(database, |db| db.list_erp_sales()).await
+}
+#[tauri::command]
+pub async fn save_erp_sale(
+    database: State<'_, SharedDatabase>,
+    input: crate::persistence::erp::ErpSaleInput,
+) -> Result<Vec<crate::persistence::erp::ErpSale>, String> {
+    with_database(database, move |db| db.save_erp_sale(input)).await
+}
+#[tauri::command]
+pub async fn set_erp_sale_status(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+    status: String,
+) -> Result<Vec<crate::persistence::erp::ErpSale>, String> {
+    with_database(database, move |db| db.set_erp_sale_status(id, status)).await
+}
+#[tauri::command]
+pub async fn delete_erp_sale(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+) -> Result<Vec<crate::persistence::erp::ErpSale>, String> {
+    with_database(database, move |db| db.delete_erp_sale(id)).await
+}
+
+#[tauri::command]
+pub async fn list_erp_purchases(
+    database: State<'_, SharedDatabase>,
+) -> Result<Vec<crate::persistence::erp::ErpPurchase>, String> {
+    with_database(database, |db| db.list_erp_purchases()).await
+}
+#[tauri::command]
+pub async fn save_erp_purchase(
+    database: State<'_, SharedDatabase>,
+    input: crate::persistence::erp::ErpPurchaseInput,
+) -> Result<Vec<crate::persistence::erp::ErpPurchase>, String> {
+    with_database(database, move |db| db.save_erp_purchase(input)).await
+}
+#[tauri::command]
+pub async fn set_erp_purchase_status(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+    status: String,
+) -> Result<Vec<crate::persistence::erp::ErpPurchase>, String> {
+    with_database(database, move |db| db.set_erp_purchase_status(id, status)).await
+}
+#[tauri::command]
+pub async fn delete_erp_purchase(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+) -> Result<Vec<crate::persistence::erp::ErpPurchase>, String> {
+    with_database(database, move |db| db.delete_erp_purchase(id)).await
+}
+
+#[tauri::command]
+pub async fn list_erp_nfe(
+    database: State<'_, SharedDatabase>,
+) -> Result<Vec<crate::persistence::erp::ErpNfe>, String> {
+    with_database(database, |db| db.list_erp_nfe()).await
+}
+#[tauri::command]
+pub async fn save_erp_nfe(
+    database: State<'_, SharedDatabase>,
+    input: crate::persistence::erp::ErpNfeInput,
+) -> Result<Vec<crate::persistence::erp::ErpNfe>, String> {
+    with_database(database, move |db| db.save_erp_nfe(input)).await
+}
+#[tauri::command]
+pub async fn set_erp_nfe_status(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+    status: String,
+) -> Result<Vec<crate::persistence::erp::ErpNfe>, String> {
+    with_database(database, move |db| db.set_erp_nfe_status(id, status)).await
+}
+#[tauri::command]
+pub async fn delete_erp_nfe(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+) -> Result<Vec<crate::persistence::erp::ErpNfe>, String> {
+    with_database(database, move |db| db.delete_erp_nfe(id)).await
+}
+
+#[tauri::command]
+pub async fn list_erp_billings(
+    database: State<'_, SharedDatabase>,
+) -> Result<Vec<crate::persistence::erp::ErpBilling>, String> {
+    with_database(database, |db| db.list_erp_billings()).await
+}
+#[tauri::command]
+pub async fn save_erp_billing(
+    database: State<'_, SharedDatabase>,
+    input: crate::persistence::erp::ErpBillingInput,
+) -> Result<Vec<crate::persistence::erp::ErpBilling>, String> {
+    with_database(database, move |db| db.save_erp_billing(input)).await
+}
+#[tauri::command]
+pub async fn set_erp_billing_status(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+    status: String,
+) -> Result<Vec<crate::persistence::erp::ErpBilling>, String> {
+    with_database(database, move |db| db.set_erp_billing_status(id, status)).await
+}
+#[tauri::command]
+pub async fn delete_erp_billing(
+    database: State<'_, SharedDatabase>,
+    id: i64,
+) -> Result<Vec<crate::persistence::erp::ErpBilling>, String> {
+    with_database(database, move |db| db.delete_erp_billing(id)).await
+}
+
+// Relatório Mensal MEI: dados da empresa + classificação das receitas do perfil Empresa.
+#[tauri::command]
+pub async fn get_company_profile(
+    database: State<'_, SharedDatabase>,
+) -> Result<crate::persistence::mei::CompanyProfile, String> {
+    with_database(database, |db| db.company_profile()).await
+}
+#[tauri::command]
+pub async fn save_company_profile(
+    database: State<'_, SharedDatabase>,
+    input: crate::persistence::mei::CompanyProfileInput,
+) -> Result<crate::persistence::mei::CompanyProfile, String> {
+    with_database(database, move |db| db.save_company_profile(input)).await
+}
+#[tauri::command]
+pub async fn list_mei_categories(
+    database: State<'_, SharedDatabase>,
+) -> Result<Vec<crate::persistence::mei::MeiCategory>, String> {
+    with_database(database, |db| db.list_mei_categories()).await
+}
+#[tauri::command]
+pub async fn set_mei_category_activity(
+    database: State<'_, SharedDatabase>,
+    category_id: i64,
+    activity: Option<String>,
+) -> Result<Vec<crate::persistence::mei::MeiCategory>, String> {
+    with_database(database, move |db| {
+        db.set_mei_category_activity(category_id, activity)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn get_mei_report(
+    database: State<'_, SharedDatabase>,
+    month: String,
+) -> Result<crate::persistence::mei::MeiReportData, String> {
+    with_database(database, move |db| db.mei_report(month)).await
+}
+#[tauri::command]
+pub async fn save_mei_transaction(
+    database: State<'_, SharedDatabase>,
+    input: crate::persistence::mei::MeiTransactionInput,
+) -> Result<crate::persistence::mei::MeiReportData, String> {
+    with_database(database, move |db| db.save_mei_transaction(input)).await
+}
+#[tauri::command]
+pub async fn import_nfe_xml_products(
+    database: State<'_, SharedDatabase>,
+    xml: String,
+    add_stock: bool,
+) -> Result<crate::persistence::nfe_xml::NfeXmlImportResult, String> {
+    with_database(database, move |db| {
+        db.import_nfe_xml_products(xml, add_stock)
+    })
+    .await
+}

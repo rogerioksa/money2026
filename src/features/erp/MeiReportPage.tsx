@@ -1,205 +1,495 @@
-import { useEffect, useMemo, useState } from "react";
-import { useProfile } from "../../app/AuthGate";
-import { getReport } from "../../services/reports";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useFormatting } from "../../app/SettingsContext";
 import { localDate } from "../../domain/transactions";
+import {
+  getMeiReport,
+  listMeiCategories,
+  meiActivityLabel,
+  saveCompanyProfile,
+  saveMeiTransaction,
+  setMeiCategoryActivity,
+  type MeiActivity,
+  type MeiCategory,
+  type MeiReportData,
+  type MeiTransactionRow,
+} from "../../services/mei";
 import { computeTotals, downloadPdf, generateMeiReportPdf } from "./meiReportPdf";
+import { ErpPageHeader, StatusBadge } from "./ErpCommon";
 
-function centsFromBrlInput(value: string): number {
-  // aceita "1234,56" ou "1234.56" ou "1.234,56"
-  const clean = value.trim().replace(/\s/g, "").replace(/\./g, "").replace(",", ".");
-  const n = Number(clean);
-  if (!Number.isFinite(n)) return 0;
-  return Math.round(n * 100);
-}
-function brlInputFromCents(cents: number): string {
-  const abs = Math.abs(Math.round(cents));
-  const int = Math.floor(abs / 100);
-  const frac = String(abs % 100).padStart(2, "0");
-  return `${int},${frac}`;
+function activityLabelShort(activity: MeiActivity) {
+  return activity === "commerce"
+    ? "Comércio"
+    : activity === "industry"
+      ? "Indústria"
+      : "Serviços";
 }
 
-type Form = {
-  cnpj: string;
-  empreendedor: string;
-  periodo: string;
-  localData: string;
-  revendaSemDoc: string;
-  revendaComDoc: string;
-  industriaSemDoc: string;
-  industriaComDoc: string;
-  servicosSemDoc: string;
-  servicosComDoc: string;
-};
-
-const STORAGE_KEY = "money26.meiReport";
-
-function loadSaved() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
-}
-function saveSaved(v: Partial<Form>) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...loadSaved(), ...v })); } catch {}
+function localDateText(city: string | null): string {
+  const cityName = (city ?? "").trim();
+  const formatted = new Intl.DateTimeFormat("pt-BR", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date());
+  return cityName ? `${cityName}, ${formatted}` : formatted;
 }
 
 export function MeiReportPage() {
-  const profile = useProfile();
+  const { formatMoney, displayDate } = useFormatting();
   const today = localDate();
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState<MeiReportData | null>(null);
+  const [categories, setCategories] = useState<MeiCategory[]>([]);
+  const [companyDraft, setCompanyDraft] = useState({
+    document: "",
+    legalName: "",
+    city: "",
+  });
+  const [busy, setBusy] = useState(true);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [incomeCents, setIncomeCents] = useState<number | null>(null);
-  const saved = loadSaved();
-  const [form, setForm] = useState<Form>({
-    cnpj: saved.cnpj || "",
-    empreendedor: saved.empreendedor || profile.active?.name || "",
-    periodo: month.replace("-", "/").split("/").reverse().join("/"), // MM/YYYY
-    localData: saved.localData || "",
-    revendaSemDoc: saved.revendaSemDoc || "0,00",
-    revendaComDoc: saved.revendaComDoc || "0,00",
-    industriaSemDoc: saved.industriaSemDoc || "0,00",
-    industriaComDoc: saved.industriaComDoc || "0,00",
-    servicosSemDoc: saved.servicosSemDoc || "0,00",
-    servicosComDoc: saved.servicosComDoc || "0,00",
-  });
 
-  useEffect(() => {
-    const [y, m] = month.split("-");
-    setForm((f) => ({ ...f, periodo: `${m}/${y}` }));
-  }, [month]);
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const [y, m] = month.split("-").map(Number);
-        const start = `${y}-${String(m).padStart(2, "0")}-01`;
-        const endDay = new Date(y, m, 0).getDate();
-        const end = `${y}-${String(m).padStart(2, "0")}-${String(endDay).padStart(2, "0")}`;
-        const report = await getReport({ from: start, to: end, accountId: null });
-        if (!active) return;
-        const income = Number(BigInt(report.income || "0"));
-        setIncomeCents(income);
-        // pr?-preenche servi?os sem doc se tudo estiver zerado
-        setForm((f) => {
-          const allZero = [f.revendaSemDoc,f.revendaComDoc,f.industriaSemDoc,f.industriaComDoc,f.servicosSemDoc,f.servicosComDoc].every(v => centsFromBrlInput(v) === 0);
-          if (allZero && income > 0) return { ...f, servicosSemDoc: brlInputFromCents(income) };
-          return f;
-        });
-      } catch {
-        if (active) setIncomeCents(null);
-      }
-    })();
-    return () => { active = false; };
-  }, [month]);
-
-  const totals = useMemo(() => computeTotals({
-    cnpj: form.cnpj, empreendedor: form.empreendedor, periodo: form.periodo, localData: form.localData,
-    revendaSemDoc: centsFromBrlInput(form.revendaSemDoc),
-    revendaComDoc: centsFromBrlInput(form.revendaComDoc),
-    industriaSemDoc: centsFromBrlInput(form.industriaSemDoc),
-    industriaComDoc: centsFromBrlInput(form.industriaComDoc),
-    servicosSemDoc: centsFromBrlInput(form.servicosSemDoc),
-    servicosComDoc: centsFromBrlInput(form.servicosComDoc),
-  }), [form]);
-
-  function set<K extends keyof Form>(k: K, v: Form[K]) {
-    setForm((f) => ({ ...f, [k]: v }));
-  }
-
-  async function handleDownload() {
-    setBusy(true); setError(""); setNotice("");
+  async function load(targetMonth: string) {
+    setBusy(true);
+    setError("");
     try {
-      saveSaved({ cnpj: form.cnpj, empreendedor: form.empreendedor, localData: form.localData,
-        revendaSemDoc: form.revendaSemDoc, revendaComDoc: form.revendaComDoc,
-        industriaSemDoc: form.industriaSemDoc, industriaComDoc: form.industriaComDoc,
-        servicosSemDoc: form.servicosSemDoc, servicosComDoc: form.servicosComDoc });
-      const bytes = await generateMeiReportPdf({
-        cnpj: form.cnpj,
-        empreendedor: form.empreendedor,
-        periodo: form.periodo,
-        localData: form.localData,
-        revendaSemDoc: centsFromBrlInput(form.revendaSemDoc),
-        revendaComDoc: centsFromBrlInput(form.revendaComDoc),
-        industriaSemDoc: centsFromBrlInput(form.industriaSemDoc),
-        industriaComDoc: centsFromBrlInput(form.industriaComDoc),
-        servicosSemDoc: centsFromBrlInput(form.servicosSemDoc),
-        servicosComDoc: centsFromBrlInput(form.servicosComDoc),
+      const [data, cats] = await Promise.all([
+        getMeiReport(targetMonth),
+        listMeiCategories(),
+      ]);
+      setReport(data);
+      setCategories(cats);
+      setCompanyDraft({
+        document: data.company.document ?? "",
+        legalName: data.company.legalName ?? "",
+        city: data.company.city ?? "",
       });
-      const [mm, yyyy] = form.periodo.split("/");
-      downloadPdf(bytes, `relatorio-mensal-mei-${yyyy || "ano"}-${mm || "mes"}.pdf`);
-      setNotice("PDF gerado.");
-    } catch (e) {
-      setError(String(e instanceof Error ? e.message : e));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+      setReport(null);
     } finally {
       setBusy(false);
     }
   }
 
-  const field = (id: string, label: string, key: keyof Form, placeholder?: string) => (
-    <label htmlFor={id}>
-      {label}
-      <input id={id} value={form[key]} onChange={(e) => set(key, e.target.value)} placeholder={placeholder} />
-    </label>
-  );
-  const money = (id: string, label: string, key: keyof Form) => (
-    <label htmlFor={id}>
-      {label}
-      <input id={id} inputMode="decimal" value={form[key]} onChange={(e) => set(key, e.target.value)} placeholder="0,00" />
-    </label>
+  useEffect(() => {
+    void load(month);
+  }, [month]);
+
+  const totals = useMemo(
+    () =>
+      report
+        ? computeTotals({
+            cnpj: "",
+            empreendedor: "",
+            periodo: "",
+            localData: "",
+            revendaSemDoc: report.totals.revendaSemDoc,
+            revendaComDoc: report.totals.revendaComDoc,
+            industriaSemDoc: report.totals.industriaSemDoc,
+            industriaComDoc: report.totals.industriaComDoc,
+            servicosSemDoc: report.totals.servicosSemDoc,
+            servicosComDoc: report.totals.servicosComDoc,
+          })
+        : null,
+    [report],
   );
 
+  async function handleSaveCompany(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await saveCompanyProfile({
+        document: companyDraft.document,
+        legalName: companyDraft.legalName,
+        city: companyDraft.city,
+      });
+      const cats = await listMeiCategories();
+      const data = await getMeiReport(month);
+      setCategories(cats);
+      setReport(data);
+      setNotice("Dados da empresa salvos.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCategoryActivity(categoryId: number, value: string) {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const cats = await setMeiCategoryActivity(
+        categoryId,
+        value === "" ? null : (value as MeiActivity),
+      );
+      setCategories(cats);
+      const data = await getMeiReport(month);
+      setReport(data);
+      setNotice("Atividade da categoria atualizada.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTransactionUpdate(
+    tx: MeiTransactionRow,
+    changes: { activity?: MeiActivity; docIssued?: boolean },
+  ) {
+    const activity =
+      changes.activity ??
+      tx.activityOverride ??
+      tx.categoryActivity ??
+      tx.resolvedActivity;
+    const docIssued = changes.docIssued ?? tx.docIssued;
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      const data = await saveMeiTransaction({
+        transactionId: tx.transactionId,
+        activity,
+        docIssued,
+      });
+      setReport(data);
+      setNotice("Classificação da receita atualizada.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDownload() {
+    if (!report || !totals) return;
+    setError("");
+    setNotice("");
+    const cnpj = companyDraft.document.trim();
+    if (!cnpj) {
+      setError("Informe o CNPJ/CPF em Dados da empresa antes de gerar o PDF.");
+      return;
+    }
+    setDownloading(true);
+    try {
+      const bytes = await generateMeiReportPdf({
+        cnpj,
+        empreendedor: (
+          companyDraft.legalName.trim() || report.company.name || ""
+        ).trim(),
+        periodo: report.periodLabel,
+        localData: localDateText(companyDraft.city),
+        revendaSemDoc: report.totals.revendaSemDoc,
+        revendaComDoc: report.totals.revendaComDoc,
+        industriaSemDoc: report.totals.industriaSemDoc,
+        industriaComDoc: report.totals.industriaComDoc,
+        servicosSemDoc: report.totals.servicosSemDoc,
+        servicosComDoc: report.totals.servicosComDoc,
+      });
+      downloadPdf(bytes, `relatorio-mensal-mei-${month}.pdf`);
+      setNotice("PDF gerado com os dados do sistema.");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   return (
-    <section className="card" aria-label="Relat?rio Mensal MEI">
-      <p className="eyebrow">ERP Empresa / MEI</p>
-      <h2>Relat?rio Mensal das Receitas Brutas</h2>
-      <p className="intro">
-        Preencha os dados e baixe o PDF no modelo oficial (Receita Bruta Mensal).
-        {incomeCents !== null ? ` Receitas (entradas) no m?s selecionado: R$ ${brlInputFromCents(incomeCents)}.` : ""}
-      </p>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+    <section className="card" aria-label="Relatório Mensal MEI">
+      <ErpPageHeader
+        title="Relatório Mensal das Receitas Brutas (MEI)"
+        description="Preenchido automaticamente com os dados da empresa e as receitas do mês (transações efetivadas de receita)."
+      />
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="success-message">
+          {notice}
+        </p>
+      )}
+
+      <div className="storage-gate-actions">
+        <label htmlFor="mei-month">Mês de apuração</label>
+        <input
+          id="mei-month"
+          type="month"
+          value={month}
+          onChange={(e) => setMonth(e.target.value)}
+        />
+      </div>
 
       <div className="settings-groups">
         <fieldset>
-          <legend>Identifica??o</legend>
-          <label htmlFor="mei-month">M?s de apura??o</label>
-          <input id="mei-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-          {field("mei-cnpj", "CNPJ", "cnpj", "00.000.000/0000-00")}
-          {field("mei-nome", "Empreendedor individual", "empreendedor")}
-          {field("mei-periodo", "Per?odo de apura??o (no PDF)", "periodo", "MM/AAAA")}
-          {field("mei-local", "Local e data", "localData", "Cidade, dia de m?s de ano")}
+          <legend>Dados da empresa (MEI)</legend>
+          <form className="storage-gate-actions" onSubmit={handleSaveCompany}>
+            <label htmlFor="mei-company-document">CNPJ/CPF</label>
+            <input
+              id="mei-company-document"
+              value={companyDraft.document}
+              onChange={(e) =>
+                setCompanyDraft({ ...companyDraft, document: e.target.value })
+              }
+              placeholder="00.000.000/0000-00"
+              maxLength={40}
+              autoComplete="off"
+            />
+            <label htmlFor="mei-company-name">Empreendedor individual</label>
+            <input
+              id="mei-company-name"
+              value={companyDraft.legalName}
+              onChange={(e) =>
+                setCompanyDraft({ ...companyDraft, legalName: e.target.value })
+              }
+              placeholder="Nome do empreendedor"
+              maxLength={120}
+              autoComplete="off"
+            />
+            <label htmlFor="mei-company-city">Cidade/UF (Local)</label>
+            <input
+              id="mei-company-city"
+              value={companyDraft.city}
+              onChange={(e) =>
+                setCompanyDraft({ ...companyDraft, city: e.target.value })
+              }
+              placeholder="Ex.: São Paulo/SP"
+              maxLength={120}
+              autoComplete="off"
+            />
+            <button className="action" type="submit" disabled={busy}>
+              {busy ? "Salvando..." : "Salvar dados da empresa"}
+            </button>
+          </form>
+          <p className="field-help">
+            Estes dados ficam salvos no perfil Empresa e são usados no cabeçalho e na
+            assinatura do PDF.
+          </p>
+        </fieldset>
+
+        {report && totals && (
+          <fieldset>
+            <legend>Prévia do relatório ({report.periodLabel})</legend>
+            <div className="table-scroll">
+              <table>
+                <caption className="sr-only">Valores calculados do relatório MEI</caption>
+                <thead>
+                  <tr>
+                    <th>Linha</th>
+                    <th className="money">Valor</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>I - Revenda de mercadorias sem documento fiscal</td>
+                    <td className="money">{formatMoney(report.totals.revendaSemDoc)}</td>
+                  </tr>
+                  <tr>
+                    <td>II - Revenda de mercadorias com documento fiscal</td>
+                    <td className="money">{formatMoney(report.totals.revendaComDoc)}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">III - Total comércio (I + II)</th>
+                    <td className="money">{formatMoney(totals.revenda)}</td>
+                  </tr>
+                  <tr>
+                    <td>IV - Produtos industrializados sem documento fiscal</td>
+                    <td className="money">{formatMoney(report.totals.industriaSemDoc)}</td>
+                  </tr>
+                  <tr>
+                    <td>V - Produtos industrializados com documento fiscal</td>
+                    <td className="money">{formatMoney(report.totals.industriaComDoc)}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">VI - Total indústria (IV + V)</th>
+                    <td className="money">{formatMoney(totals.industria)}</td>
+                  </tr>
+                  <tr>
+                    <td>VII - Prestação de serviços sem documento fiscal</td>
+                    <td className="money">{formatMoney(report.totals.servicosSemDoc)}</td>
+                  </tr>
+                  <tr>
+                    <td>VIII - Prestação de serviços com documento fiscal</td>
+                    <td className="money">{formatMoney(report.totals.servicosComDoc)}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">IX - Total serviços (VII + VIII)</th>
+                    <td className="money">{formatMoney(totals.servicos)}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">X - Total geral das receitas brutas no mês</th>
+                    <td className="money">{formatMoney(totals.total)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="field-help">
+              Local e data no PDF: {localDateText(companyDraft.city)}.
+            </p>
+            {report.unclassifiedCount > 0 && (
+              <p role="status">
+                {report.unclassifiedCount} receita(s) sem atividade definida: por padrão
+                entram como prestação de serviços sem documento fiscal. Classifique abaixo
+                ou na categoria para maior precisão.
+              </p>
+            )}
+          </fieldset>
+        )}
+
+        {report && (
+          <fieldset>
+            <legend>Receitas do mês ({report.transactions.length})</legend>
+            {report.transactions.length === 0 ? (
+              <p className="field-help">
+                Nenhuma receita efetivada neste mês no perfil Empresa.
+              </p>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <caption className="sr-only">Receitas do mês e classificação MEI</caption>
+                  <thead>
+                    <tr>
+                      <th>Data</th>
+                      <th>Descrição</th>
+                      <th>Categoria</th>
+                      <th className="money">Valor</th>
+                      <th>Atividade</th>
+                      <th>Documento fiscal emitido</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.transactions.map((tx) => (
+                      <tr key={tx.transactionId}>
+                        <td>{displayDate(tx.date)}</td>
+                        <th scope="row">{tx.description}</th>
+                        <td>{tx.categoryName || "—"}</td>
+                        <td className="money">{formatMoney(tx.amount)}</td>
+                        <td>
+                          <select
+                            aria-label={`Atividade MEI: ${tx.description}`}
+                            title={meiActivityLabel(
+                              tx.activityOverride ??
+                                tx.categoryActivity ??
+                                tx.resolvedActivity,
+                            )}
+                            disabled={busy}
+                            value={
+                              tx.activityOverride ??
+                              tx.categoryActivity ??
+                              tx.resolvedActivity
+                            }
+                            onChange={(e) =>
+                              void handleTransactionUpdate(tx, {
+                                activity: e.target.value as MeiActivity,
+                              })
+                            }
+                          >
+                            <option value="commerce">Comércio</option>
+                            <option value="industry">Indústria</option>
+                            <option value="services">Serviços</option>
+                          </select>
+                          {tx.activityOverride ? (
+                            <StatusBadge status="paid" label="Definida na receita" />
+                          ) : tx.categoryActivity ? (
+                            <StatusBadge status="issued" label="Da categoria" />
+                          ) : (
+                            <StatusBadge status="pending" label="Padrão: serviços" />
+                          )}
+                        </td>
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Documento fiscal emitido: ${tx.description}`}
+                            disabled={busy}
+                            checked={tx.docIssued}
+                            onChange={(e) =>
+                              void handleTransactionUpdate(tx, {
+                                docIssued: e.target.checked,
+                              })
+                            }
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </fieldset>
+        )}
+
+        <fieldset>
+          <legend>Atividade padrão por categoria de receita</legend>
+          {categories.length === 0 ? (
+            <p className="field-help">
+              Nenhuma categoria de receita cadastrada no perfil Empresa.
+            </p>
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <caption className="sr-only">Atividade MEI por categoria</caption>
+                <thead>
+                  <tr>
+                    <th>Categoria</th>
+                    <th>Atividade padrão</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categories.map((cat) => (
+                    <tr key={cat.id}>
+                      <th scope="row">{cat.name}</th>
+                      <td>
+                        <select
+                          aria-label={`Atividade da categoria ${cat.name}`}
+                          disabled={busy}
+                          value={cat.activity ?? ""}
+                          onChange={(e) =>
+                            void handleCategoryActivity(cat.id, e.target.value)
+                          }
+                        >
+                          <option value="">Sem classificação</option>
+                          <option value="commerce">Comércio</option>
+                          <option value="industry">Indústria</option>
+                          <option value="services">Serviços</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="field-help">
+            A atividade da categoria vale para todas as receitas daquela categoria. A
+            atividade definida em uma receita específica tem prioridade.
+          </p>
         </fieldset>
 
         <fieldset>
-          <legend>Revenda de mercadorias (com?rcio)</legend>
-          {money("mei-r1", "I - Com dispensa de documento fiscal (R$)", "revendaSemDoc")}
-          {money("mei-r2", "II - Com documento fiscal emitido (R$)", "revendaComDoc")}
-          <p className="field-help">III - Total com?rcio: R$ {brlInputFromCents(totals.revenda)}</p>
-        </fieldset>
-
-        <fieldset>
-          <legend>Produtos industrializados (ind?stria)</legend>
-          {money("mei-i1", "IV - Com dispensa de documento fiscal (R$)", "industriaSemDoc")}
-          {money("mei-i2", "V - Com documento fiscal emitido (R$)", "industriaComDoc")}
-          <p className="field-help">VI - Total ind?stria: R$ {brlInputFromCents(totals.industria)}</p>
-        </fieldset>
-
-        <fieldset>
-          <legend>Presta??o de servi?os</legend>
-          {money("mei-s1", "VII - Com dispensa de documento fiscal (R$)", "servicosSemDoc")}
-          {money("mei-s2", "VIII - Com documento fiscal emitido (R$)", "servicosComDoc")}
-          <p className="field-help">IX - Total servi?os: R$ {brlInputFromCents(totals.servicos)}</p>
-        </fieldset>
-
-        <fieldset>
-          <legend>Total</legend>
-          <p><strong>X - Total geral das receitas brutas no m?s: R$ {brlInputFromCents(totals.total)}</strong></p>
+          <legend>Gerar PDF</legend>
           <div className="storage-gate-actions">
-            <button className="action primary" type="button" onClick={() => void handleDownload()} disabled={busy}>
-              {busy ? "Gerando PDF..." : "Baixar PDF preenchido"}
+            <button
+              className="action primary"
+              type="button"
+              onClick={() => void handleDownload()}
+              disabled={busy || downloading || !report}
+            >
+              {downloading ? "Gerando PDF..." : "Baixar PDF preenchido"}
             </button>
           </div>
-          <p className="field-help">O PDF ? gerado no modelo oficial. Confira os valores antes de assinar/entregar.</p>
+          <p className="field-help">
+            O PDF é gerado no modelo oficial da Receita Federal com os valores calculados
+            acima (atividades: {activityLabelShort("commerce")}, {activityLabelShort("industry")},{" "}
+            {activityLabelShort("services")}).
+          </p>
         </fieldset>
       </div>
     </section>

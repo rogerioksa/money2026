@@ -74,7 +74,7 @@ export function SettingsPage() {
     setError(""); setNotice("");
     const result = await checkForUpdate();
     setUpdate(result);
-    if (result.status === "up-to-date") setNotice("Voc? j? est? na vers?o mais recente.");
+    if (result.status === "up-to-date") setNotice("Você já está na versão mais recente.");
   }
 
   async function handleInstallUpdate() {
@@ -252,7 +252,7 @@ export function SettingsPage() {
         </fieldset>
 
         <fieldset>
-          <legend>Seguran?a local</legend>
+          <legend>Segurança local</legend>
           <form className="storage-gate-actions" onSubmit={handleChangePassword}>
             <label htmlFor="current-password">Senha atual</label>
             <input id="current-password" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
@@ -266,11 +266,11 @@ export function SettingsPage() {
         </fieldset>
 
         <fieldset>
-          <legend>Atualiza??es</legend>
-          <p className="field-help">Verifica no GitHub se existe uma vers?o mais recente do Money26.</p>
+          <legend>Atualizações</legend>
+          <p className="field-help">Verifica no GitHub se existe uma versão mais recente do Money26.</p>
           <div className="storage-gate-actions">
             <button className="action" type="button" onClick={() => void handleCheckUpdate()} disabled={update.status === "checking" || update.status === "installing"}>
-              {update.status === "checking" ? "Verificando..." : "Verificar atualiza??o"}
+              {update.status === "checking" ? "Verificando..." : "Verificar atualização"}
             </button>
             {update.status === "available" && (
               <button className="action primary" type="button" onClick={() => void handleInstallUpdate()}>
@@ -279,10 +279,10 @@ export function SettingsPage() {
             )}
           </div>
           {update.status === "available" && (
-            <p role="status">Nova vers?o dispon?vel: <strong>v{update.version}</strong>. {update.body ? update.body : ""}</p>
+            <p role="status">Nova versão disponível: <strong>v{update.version}</strong>. {update.body ? update.body : ""}</p>
           )}
-          {update.status === "installing" && <p role="status">Baixando e instalando atualiza??o... O app ser? reiniciado.</p>}
-          {update.status === "error" && <p className="form-error" role="alert">N?o foi poss?vel verificar atualiza??o: {update.message}</p>}
+          {update.status === "installing" && <p role="status">Baixando e instalando atualização... O app será reiniciado.</p>}
+          {update.status === "error" && <p className="form-error" role="alert">Não foi possível verificar atualização: {update.message}</p>}
         </fieldset>
       </div>
     </section>

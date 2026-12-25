@@ -8,9 +8,12 @@ pub mod cards;
 mod catalog;
 pub mod commitments;
 pub mod dashboard;
+pub mod erp;
 pub mod imports;
 pub mod invoice_events;
+pub mod mei;
 pub mod metadata;
+pub mod nfe_xml;
 mod migrations;
 #[cfg(test)]
 mod performance_tests;
@@ -103,6 +106,12 @@ impl Database {
 mod budget_settings_tests;
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod erp_tests;
+#[cfg(test)]
+mod mei_tests;
+#[cfg(test)]
+mod nfe_xml_tests;
 #[cfg(test)]
 mod dashboard_tests;
 #[cfg(test)]

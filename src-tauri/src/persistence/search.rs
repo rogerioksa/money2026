@@ -54,13 +54,13 @@ pub struct SearchPage {
 fn records_sql(profile_param: &str) -> String {
     format!("
 SELECT 'transaction' kind,t.id,t.description title,
- a.name || COALESCE(' ? ' || d.name,'') || COALESCE(' ? ' || c.name,'') || COALESCE(' ? ' || m.name,'') || COALESCE(' ? ' || t.notes,'') context,
+ a.name || COALESCE(' › ' || d.name,'') || COALESCE(' › ' || c.name,'') || COALESCE(' › ' || m.name,'') || COALESCE(' › ' || t.notes,'') context,
  t.date,CAST(t.amount AS TEXT) amount,t.status state
 FROM transactions t JOIN accounts a ON a.id=t.account_id LEFT JOIN accounts d ON d.id=t.destination_account_id LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN financial_metadata m ON m.id=t.merchant_id
 WHERE t.profile_id={profile_param}
 UNION ALL SELECT 'account',id,name,type,NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM accounts WHERE profile_id={profile_param}
-UNION ALL SELECT 'category',c.id,c.name,c.type || COALESCE(' ? ' || p.name,''),NULL,NULL,CASE c.active WHEN 1 THEN 'active' ELSE 'archived' END FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.profile_id={profile_param}
-UNION ALL SELECT 'card',id,name,institution || COALESCE(' ? ' || last_four,''),NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM credit_cards WHERE profile_id={profile_param}
+UNION ALL SELECT 'category',c.id,c.name,c.type || COALESCE(' › ' || p.name,''),NULL,NULL,CASE c.active WHEN 1 THEN 'active' ELSE 'archived' END FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.profile_id={profile_param}
+UNION ALL SELECT 'card',id,name,institution || COALESCE(' › ' || last_four,''),NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM credit_cards WHERE profile_id={profile_param}
 UNION ALL SELECT 'merchant',id,name,'Estabelecimento',NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM financial_metadata WHERE kind='merchant' AND profile_id={profile_param}")
 }
 fn record(r: &rusqlite::Row<'_>) -> rusqlite::Result<SearchRecord> {
@@ -81,7 +81,7 @@ impl Database {
             || query.chars().any(char::is_control)
             || !(0..=1000000).contains(&page)
         {
-            return Err("Busca inv?lida: at? 120 caracteres e p?gina v?lida.".into());
+            return Err("Busca inválida: até 120 caracteres e página válida.".into());
         }
         if query.chars().count() < 3 {
             return Ok(SearchPage {
@@ -94,7 +94,7 @@ impl Database {
         let indexed = format!("\"{}\"", query.replace('"', "\"\""));
         let records = format!("
 SELECT 'transaction' kind,t.id,t.description title,
- a.name || COALESCE(' ? ' || d.name,'') || COALESCE(' ? ' || c.name,'') || COALESCE(' ? ' || m.name,'') || COALESCE(' ? ' || t.notes,'') context,
+ a.name || COALESCE(' › ' || d.name,'') || COALESCE(' › ' || c.name,'') || COALESCE(' › ' || m.name,'') || COALESCE(' › ' || t.notes,'') context,
  t.date,CAST(t.amount AS TEXT) amount,t.status state
 FROM transactions t JOIN accounts a ON a.id=t.account_id LEFT JOIN accounts d ON d.id=t.destination_account_id LEFT JOIN categories c ON c.id=t.category_id LEFT JOIN financial_metadata m ON m.id=t.merchant_id
 WHERE t.profile_id=?4 AND t.id IN (
@@ -106,8 +106,8 @@ WHERE t.profile_id=?4 AND t.id IN (
     ORDER BY id DESC LIMIT ?5
 )
 UNION ALL SELECT 'account',id,name,type,NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM accounts WHERE profile_id=?4 AND instr(dv_search(name),?1)>0
-UNION ALL SELECT 'category',c.id,c.name,c.type || COALESCE(' ? ' || p.name,''),NULL,NULL,CASE c.active WHEN 1 THEN 'active' ELSE 'archived' END FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.profile_id=?4 AND (instr(dv_search(c.name),?1)>0 OR instr(dv_search(COALESCE(p.name,'')),?1)>0)
-UNION ALL SELECT 'card',id,name,institution || COALESCE(' ? ' || last_four,''),NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM credit_cards WHERE profile_id=?4 AND instr(dv_search(name || ' ' || COALESCE(institution,'') || ' ' || COALESCE(last_four,'')),?1)>0
+UNION ALL SELECT 'category',c.id,c.name,c.type || COALESCE(' › ' || p.name,''),NULL,NULL,CASE c.active WHEN 1 THEN 'active' ELSE 'archived' END FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.profile_id=?4 AND (instr(dv_search(c.name),?1)>0 OR instr(dv_search(COALESCE(p.name,'')),?1)>0)
+UNION ALL SELECT 'card',id,name,institution || COALESCE(' › ' || last_four,''),NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM credit_cards WHERE profile_id=?4 AND instr(dv_search(name || ' ' || COALESCE(institution,'') || ' ' || COALESCE(last_four,'')),?1)>0
 UNION ALL SELECT 'merchant',id,name,'Estabelecimento',NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM financial_metadata WHERE kind='merchant' AND profile_id=?4 AND instr(dv_search(name),?1)>0");
         let sql = format!("SELECT * FROM ({records}) ORDER BY kind,id DESC LIMIT 21 OFFSET ?2");
         let mut statement = self.connection.prepare(&sql).map_err(|e| e.to_string())?;
@@ -140,6 +140,6 @@ UNION ALL SELECT 'merchant',id,name,'Estabelecimento',NULL,NULL,CASE active WHEN
             )
             .optional()
             .map_err(|e| e.to_string())?
-            .ok_or("Registro n?o encontrado. Ele pode ter sido exclu?do.".into())
+            .ok_or("Registro não encontrado. Ele pode ter sido excluído.".into())
     }
 }
