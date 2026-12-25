@@ -50,7 +50,7 @@
   "mainBinaryName": "Money26App",
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJDQjRERTZGMDA2MzAzMkEKUldRcUEyTUFiOTYwdkZTT1hwdGI1VTZPRjZoWjhFRDdGYkI0dXR6NktaMjhLTWVDY1NxSUV1UWEK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMwRDRGM0EzRjI4M0I5NUIKUldSYnVZUHlvL1BVTUY2dmZnRDVDdjRXVi9KREh6Q1hmQjdIWGh4c204cGdabm4wL0FZd1FXVE0K",
       "endpoints": [
         "https://github.com/rogerioksa/money2026/releases/latest/download/latest.json"
       ]
