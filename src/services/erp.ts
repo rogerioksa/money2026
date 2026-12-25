@@ -45,7 +45,7 @@ export interface ErpProduct {
   unit: string;
   salePrice: number;
   costPrice: number;
-  stockQuantity: number;
+  stockQuantity: string;
   active: boolean;
   createdAt: string;
   updatedAt: string;
@@ -64,7 +64,7 @@ export interface ErpStockMovement {
   productId: number;
   productName: string;
   kind: StockMovementKind;
-  quantity: number;
+  quantity: string;
   date: string;
   description: string;
   createdAt: string;
@@ -72,7 +72,7 @@ export interface ErpStockMovement {
 export interface ErpStockMovementInput {
   productId: number;
   kind: StockMovementKind;
-  quantity: number;
+  quantity: string;
   date: string;
   description: string;
 }
@@ -137,6 +137,8 @@ export interface ErpNfe {
   id: number;
   saleId: number | null;
   saleDescription: string | null;
+  partnerId: number | null;
+  partnerName: string | null;
   number: string;
   series: string;
   accessKey: string | null;
@@ -150,6 +152,7 @@ export interface ErpNfe {
 export interface ErpNfeInput {
   id: number | null;
   saleId: number | null;
+  partnerId: number | null;
   number: string;
   series: string;
   accessKey: string | null;
@@ -250,7 +253,7 @@ export interface NfeXmlProductItem {
   barcode: string | null;
   name: string;
   unit: string;
-  quantity: number;
+  quantity: string;
   unitPrice: number;
   total: number;
   action: "created" | "updated" | "unchanged" | string;
@@ -258,31 +261,51 @@ export interface NfeXmlProductItem {
 export interface NfeXmlImportResult {
   issuerName: string | null;
   issuerDocument: string | null;
+  partnerId: number | null;
+  partnerAction: "created" | "updated" | "unchanged" | null;
+  nfeId: number | null;
+  nfeAction: "created" | "updated" | "unchanged" | null;
   invoiceNumber: string | null;
   series: string | null;
   accessKey: string | null;
+  total: number;
   items: NfeXmlProductItem[];
   created: number;
   updated: number;
   unchanged: number;
-  stockEntered: number;
+  stockEntered: string;
+  stockAlreadyImported: boolean;
 }
 export const importNfeXmlProducts = (xml: string, addStock: boolean) =>
   call<NfeXmlImportResult>("import_nfe_xml_products", { xml, addStock });
 
 export const partnerKindLabel = (kind: PartnerKind) =>
-  kind === "customer" ? "Cliente" : kind === "supplier" ? "Fornecedor" : "Cliente/Fornecedor";
+  kind === "customer"
+    ? "Cliente"
+    : kind === "supplier"
+      ? "Fornecedor"
+      : "Cliente/Fornecedor";
 export const statusLabel = (status: string) => {
   switch (status) {
-    case "open": return "Aberto";
-    case "paid": return "Pago";
-    case "cancelled": return "Cancelado";
-    case "pending": return "Pendente";
-    case "draft": return "Rascunho";
-    case "issued": return "Emitida";
-    case "in": return "Entrada";
-    case "out": return "Saída";
-    case "adjustment": return "Ajuste";
-    default: return status;
+    case "open":
+      return "Aberto";
+    case "paid":
+      return "Pago";
+    case "cancelled":
+      return "Cancelado";
+    case "pending":
+      return "Pendente";
+    case "draft":
+      return "Rascunho";
+    case "issued":
+      return "Emitida";
+    case "in":
+      return "Entrada";
+    case "out":
+      return "Saída";
+    case "adjustment":
+      return "Ajuste";
+    default:
+      return status;
   }
 };

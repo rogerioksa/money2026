@@ -73,14 +73,19 @@ pub(super) fn totals_for_profile(
 ) -> Result<Totals, String> {
     let mut t = Totals::default();
     let mut q=c.prepare("SELECT s.amount FROM card_installments s JOIN card_purchases p ON p.id=s.purchase_id AND p.profile_id=?2 WHERE s.invoice_id=?1 AND s.profile_id=?2 AND p.status='active'").map_err(err)?;
-    for a in q.query_map(params![id, profile_id], |r| r.get::<_, i64>(0)).map_err(err)? {
+    for a in q
+        .query_map(params![id, profile_id], |r| r.get::<_, i64>(0))
+        .map_err(err)?
+    {
         t.add("installment", a.map_err(err)?);
     }
     let mut q = c
         .prepare("SELECT kind,amount FROM invoice_events WHERE invoice_id=?1 AND voided=0 AND profile_id=?2")
         .map_err(err)?;
     for row in q
-        .query_map(params![id, profile_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+        .query_map(params![id, profile_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+        })
         .map_err(err)?
     {
         let (k, a) = row.map_err(err)?;

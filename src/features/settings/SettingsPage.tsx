@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { checkForUpdate, installUpdate, type UpdateState } from "../../services/updater";
+import {
+  checkForUpdate,
+  installUpdate,
+  type UpdateState,
+} from "../../services/updater";
 import { useSettings } from "../../app/SettingsContext";
 import { useProfile } from "../../app/AuthGate";
 import { authChangePassword, createProfile } from "../../services/auth";
@@ -13,7 +17,9 @@ export function SettingsPage() {
     [notice, setNotice] = useState(""),
     [confirmed, setConfirmed] = useState(false);
   const [profileName, setProfileName] = useState("");
-  const [profileKind, setProfileKind] = useState<"personal" | "business">("business");
+  const [profileKind, setProfileKind] = useState<"personal" | "business">(
+    "business",
+  );
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
   const [update, setUpdate] = useState<UpdateState>({ status: "idle" });
@@ -45,7 +51,9 @@ export function SettingsPage() {
   async function handleCreateProfile(e: FormEvent) {
     e.preventDefault();
     if (busy || !profileName.trim()) return;
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true);
+    setError("");
+    setNotice("");
     try {
       await createProfile({ name: profileName.trim(), kind: profileKind });
       setProfileName("");
@@ -53,32 +61,42 @@ export function SettingsPage() {
       setNotice("Perfil criado.");
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleChangePassword(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true);
+    setError("");
+    setNotice("");
     try {
       await authChangePassword(currentPassword, nextPassword);
-      setCurrentPassword(""); setNextPassword("");
+      setCurrentPassword("");
+      setNextPassword("");
       setNotice("Senha alterada.");
     } catch (e) {
       setError(String(e instanceof Error ? e.message : e));
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleCheckUpdate() {
     setUpdate({ status: "checking" });
-    setError(""); setNotice("");
+    setError("");
+    setNotice("");
     const result = await checkForUpdate();
     setUpdate(result);
-    if (result.status === "up-to-date") setNotice("Você já está na versão mais recente.");
+    if (result.status === "up-to-date")
+      setNotice("Você já está na versão mais recente.");
   }
 
   async function handleInstallUpdate() {
-    setError(""); setNotice("");
+    setError("");
+    setNotice("");
     const version = update.status === "available" ? update.version : "";
     setUpdate({ status: "installing", version });
     const result = await installUpdate();
@@ -225,7 +243,10 @@ export function SettingsPage() {
       <div className="settings-groups" style={{ marginTop: 24 }}>
         <fieldset>
           <legend>Perfil ativo</legend>
-          <p className="field-help">Os perfis separam os contextos de uso (Pessoal/Empresa). O perfil ativo define o contexto atual.</p>
+          <p className="field-help">
+            Os perfis separam os contextos de uso (Pessoal/Empresa). O perfil
+            ativo define o contexto atual.
+          </p>
           <div className="storage-gate-actions">
             {profile.profiles.map((p) => (
               <button
@@ -235,54 +256,125 @@ export function SettingsPage() {
                 disabled={busy || p.active}
                 onClick={() => void profile.activate(p.id)}
               >
-                {p.active ? "Ativo: " : "Ativar "}{p.name} ({p.kind === "business" ? "Empresa" : "Pessoal"})
+                {p.active ? "Ativo: " : "Ativar "}
+                {p.name} ({p.kind === "business" ? "Empresa" : "Pessoal"})
               </button>
             ))}
           </div>
           <form className="storage-gate-actions" onSubmit={handleCreateProfile}>
             <label htmlFor="profile-name">Novo perfil</label>
-            <input id="profile-name" value={profileName} onChange={(e) => setProfileName(e.target.value)} placeholder="Ex.: Empresa" />
+            <input
+              id="profile-name"
+              value={profileName}
+              onChange={(e) => setProfileName(e.target.value)}
+              placeholder="Ex.: Empresa"
+            />
             <label htmlFor="profile-kind">Tipo</label>
-            <select id="profile-kind" value={profileKind} onChange={(e) => setProfileKind(e.target.value as "personal" | "business")}>
+            <select
+              id="profile-kind"
+              value={profileKind}
+              onChange={(e) =>
+                setProfileKind(e.target.value as "personal" | "business")
+              }
+            >
               <option value="personal">Pessoal</option>
               <option value="business">Empresa</option>
             </select>
-            <button className="action" type="submit" disabled={busy || !profileName.trim()}>Criar perfil</button>
+            <button
+              className="action"
+              type="submit"
+              disabled={busy || !profileName.trim()}
+            >
+              Criar perfil
+            </button>
           </form>
         </fieldset>
 
         <fieldset>
           <legend>Segurança local</legend>
-          <form className="storage-gate-actions" onSubmit={handleChangePassword}>
+          <form
+            className="storage-gate-actions"
+            onSubmit={handleChangePassword}
+          >
             <label htmlFor="current-password">Senha atual</label>
-            <input id="current-password" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
+            <input
+              id="current-password"
+              type="password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+            />
             <label htmlFor="next-password">Nova senha</label>
-            <input id="next-password" type="password" value={nextPassword} onChange={(e) => setNextPassword(e.target.value)} minLength={4} />
-            <button className="action" type="submit" disabled={busy || !currentPassword || !nextPassword}>Alterar senha</button>
+            <input
+              id="next-password"
+              type="password"
+              value={nextPassword}
+              onChange={(e) => setNextPassword(e.target.value)}
+              minLength={4}
+            />
+            <button
+              className="action"
+              type="submit"
+              disabled={busy || !currentPassword || !nextPassword}
+            >
+              Alterar senha
+            </button>
           </form>
           <div className="storage-gate-actions">
-            <button className="action" type="button" onClick={() => void profile.logout()} disabled={busy}>Bloquear / sair</button>
+            <button
+              className="action"
+              type="button"
+              onClick={() => void profile.logout()}
+              disabled={busy}
+            >
+              Bloquear / sair
+            </button>
           </div>
         </fieldset>
 
         <fieldset>
           <legend>Atualizações</legend>
-          <p className="field-help">Verifica no GitHub se existe uma versão mais recente do Money26.</p>
+          <p className="field-help">
+            Verifica no GitHub se existe uma versão mais recente do Money26.
+          </p>
           <div className="storage-gate-actions">
-            <button className="action" type="button" onClick={() => void handleCheckUpdate()} disabled={update.status === "checking" || update.status === "installing"}>
-              {update.status === "checking" ? "Verificando..." : "Verificar atualização"}
+            <button
+              className="action"
+              type="button"
+              onClick={() => void handleCheckUpdate()}
+              disabled={
+                update.status === "checking" || update.status === "installing"
+              }
+            >
+              {update.status === "checking"
+                ? "Verificando..."
+                : "Verificar atualização"}
             </button>
             {update.status === "available" && (
-              <button className="action primary" type="button" onClick={() => void handleInstallUpdate()}>
+              <button
+                className="action primary"
+                type="button"
+                onClick={() => void handleInstallUpdate()}
+              >
                 Baixar e instalar v{update.version}
               </button>
             )}
           </div>
           {update.status === "available" && (
-            <p role="status">Nova versão disponível: <strong>v{update.version}</strong>. {update.body ? update.body : ""}</p>
+            <p role="status">
+              Nova versão disponível: <strong>v{update.version}</strong>.{" "}
+              {update.body ? update.body : ""}
+            </p>
           )}
-          {update.status === "installing" && <p role="status">Baixando e instalando atualização... O app será reiniciado.</p>}
-          {update.status === "error" && <p className="form-error" role="alert">Não foi possível verificar atualização: {update.message}</p>}
+          {update.status === "installing" && (
+            <p role="status">
+              Baixando e instalando atualização... O app será reiniciado.
+            </p>
+          )}
+          {update.status === "error" && (
+            <p className="form-error" role="alert">
+              Não foi possível verificar atualização: {update.message}
+            </p>
+          )}
         </fieldset>
       </div>
     </section>

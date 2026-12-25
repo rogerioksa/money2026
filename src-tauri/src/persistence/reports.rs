@@ -267,7 +267,13 @@ mod profile_scope_tests {
         })
         .unwrap();
         let account_id = db.list_accounts().unwrap()[0].id;
-        let category_id = db.list_categories().unwrap().into_iter().find(|c| c.name == "Mercado").unwrap().id;
+        let category_id = db
+            .list_categories()
+            .unwrap()
+            .into_iter()
+            .find(|c| c.name == "Mercado")
+            .unwrap()
+            .id;
         let saved = db
             .save_transaction(Movement {
                 id: None,
@@ -295,7 +301,9 @@ mod profile_scope_tests {
         );
         assert_eq!(db.search("Compra pessoal", 0).unwrap().items.len(), 1);
         assert_eq!(
-            db.search_record("transaction", transaction_id).unwrap().title,
+            db.search_record("transaction", transaction_id)
+                .unwrap()
+                .title,
             "Compra pessoal"
         );
 

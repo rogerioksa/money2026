@@ -7,7 +7,11 @@ import {
   type Connection,
 } from "../components/ConnectionStatus";
 import { getAppStatus, type AppStatus } from "../services/desktop";
-import { checkForUpdate, installUpdate, type UpdateState } from "../services/updater";
+import {
+  checkForUpdate,
+  installUpdate,
+  type UpdateState,
+} from "../services/updater";
 import { AccountsPage } from "../features/accounts/AccountsPage";
 import { CategoriesPage } from "../features/categories/CategoriesPage";
 import "../features/catalog.css";
@@ -141,16 +145,26 @@ export function App() {
         {update.status === "available" && (
           <p role="status" className="update-banner">
             Nova versão disponível: <strong>v{update.version}</strong>.{" "}
-            <button className="action primary" type="button" onClick={() => void (async () => {
-              const v = update.status === "available" ? update.version : "";
-              setUpdate({ status: "installing", version: v });
-              const r = await installUpdate();
-              if (r.status !== "installing") setUpdate(r);
-            })()}>Baixar e instalar</button>
+            <button
+              className="action primary"
+              type="button"
+              onClick={() =>
+                void (async () => {
+                  const v = update.status === "available" ? update.version : "";
+                  setUpdate({ status: "installing", version: v });
+                  const r = await installUpdate();
+                  if (r.status !== "installing") setUpdate(r);
+                })()
+              }
+            >
+              Baixar e instalar
+            </button>
           </p>
         )}
         {update.status === "installing" && (
-          <p role="status" className="update-banner">Baixando atualização... O app será reiniciado.</p>
+          <p role="status" className="update-banner">
+            Baixando atualização... O app será reiniciado.
+          </p>
         )}
         {planningOrigin?.kind === "report" &&
           planningOrigin.month &&
@@ -275,24 +289,53 @@ export function App() {
         ) : page === "categories" ? (
           <CategoriesPage />
         ) : page === "erp-mei-report" ? (
-          profile.active?.kind === "business" ? <MeiReportPage /> : <ErpBusinessOnly />
+          profile.active?.kind === "business" ? (
+            <MeiReportPage />
+          ) : (
+            <ErpBusinessOnly />
+          )
         ) : page === "erp-partners" ? (
-          profile.active?.kind === "business" ? <ErpPartnersPage /> : <ErpBusinessOnly />
+          profile.active?.kind === "business" ? (
+            <ErpPartnersPage />
+          ) : (
+            <ErpBusinessOnly />
+          )
         ) : page === "erp-sales" ? (
-          profile.active?.kind === "business" ? <ErpSalesPage /> : <ErpBusinessOnly />
+          profile.active?.kind === "business" ? (
+            <ErpSalesPage />
+          ) : (
+            <ErpBusinessOnly />
+          )
         ) : page === "erp-purchases" ? (
-          profile.active?.kind === "business" ? <ErpPurchasesPage /> : <ErpBusinessOnly />
+          profile.active?.kind === "business" ? (
+            <ErpPurchasesPage />
+          ) : (
+            <ErpBusinessOnly />
+          )
         ) : page === "erp-stock" ? (
-          profile.active?.kind === "business" ? <ErpProductsPage /> : <ErpBusinessOnly />
+          profile.active?.kind === "business" ? (
+            <ErpProductsPage />
+          ) : (
+            <ErpBusinessOnly />
+          )
         ) : page === "erp-nfe" ? (
-          profile.active?.kind === "business" ? <ErpNfePage /> : <ErpBusinessOnly />
+          profile.active?.kind === "business" ? (
+            <ErpNfePage />
+          ) : (
+            <ErpBusinessOnly />
+          )
         ) : page === "erp-billing" ? (
-          profile.active?.kind === "business" ? <ErpBillingsPage /> : <ErpBusinessOnly />
+          profile.active?.kind === "business" ? (
+            <ErpBillingsPage />
+          ) : (
+            <ErpBusinessOnly />
+          )
         ) : (
           <section className="about" aria-label="Informações da aplicação">
             <p className="brand-tagline">Seu bolso agradece.</p>
             <p className="intro">
-              Uso local com login e perfis separados (Pessoal e Empresa). Os dados ficam neste computador.
+              Uso local com login e perfis separados (Pessoal e Empresa). Os
+              dados ficam neste computador.
             </p>
             <ConnectionStatus connection={connection} />
             {status && (
@@ -343,5 +386,3 @@ export function App() {
     </AppShell>
   );
 }
-
-

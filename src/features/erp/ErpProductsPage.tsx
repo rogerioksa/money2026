@@ -19,6 +19,10 @@ import {
 } from "../../services/erp";
 import { ConfirmDelete, ErpPageHeader, StatusBadge } from "./ErpCommon";
 
+function formatStockQuantity(value: string, decimal: string): string {
+  return decimal === "." ? value : value.replace(".", decimal);
+}
+
 function ProductForm({
   product,
   busy,
@@ -32,8 +36,12 @@ function ProductForm({
   const [name, setName] = useState(product?.name ?? "");
   const [sku, setSku] = useState(product?.sku ?? "");
   const [unit, setUnit] = useState(product?.unit ?? "un");
-  const [salePrice, setSalePrice] = useState(moneyInput(product?.salePrice ?? 0));
-  const [costPrice, setCostPrice] = useState(moneyInput(product?.costPrice ?? 0));
+  const [salePrice, setSalePrice] = useState(
+    moneyInput(product?.salePrice ?? 0),
+  );
+  const [costPrice, setCostPrice] = useState(
+    moneyInput(product?.costPrice ?? 0),
+  );
   const [error, setError] = useState("");
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -84,14 +92,18 @@ function ProductForm({
           onChange={(e) => setUnit(e.target.value)}
           placeholder="un"
         />
-        <label htmlFor="erp-product-sale">Preço de venda ({currencyLabel})</label>
+        <label htmlFor="erp-product-sale">
+          Preço de venda ({currencyLabel})
+        </label>
         <input
           id="erp-product-sale"
           inputMode="decimal"
           value={salePrice}
           onChange={(e) => setSalePrice(e.target.value)}
         />
-        <label htmlFor="erp-product-cost">Preço de custo ({currencyLabel})</label>
+        <label htmlFor="erp-product-cost">
+          Preço de custo ({currencyLabel})
+        </label>
         <input
           id="erp-product-cost"
           inputMode="decimal"
@@ -99,8 +111,8 @@ function ProductForm({
           onChange={(e) => setCostPrice(e.target.value)}
         />
         <p className="field-help">
-          Use {decimal} como separador decimal. O estoque é alterado pelas movimentações de
-          estoque.
+          Use {decimal} como separador decimal. O estoque é alterado pelas
+          movimentações; as quantidades aceitam até quatro casas decimais.
         </p>
         <button className="action primary" type="submit">
           {busy ? "Salvando..." : "Salvar produto"}
@@ -111,13 +123,15 @@ function ProductForm({
 }
 
 export function ErpProductsPage() {
-  const { formatMoney, displayDate, currencyLabel } = useFormatting();
+  const { formatMoney, displayDate, currencyLabel, decimal } = useFormatting();
   const [products, setProducts] = useState<ErpProduct[] | null>(null);
   const [movements, setMovements] = useState<ErpStockMovement[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [editing, setEditing] = useState<ErpProduct | null | undefined>(undefined);
+  const [editing, setEditing] = useState<ErpProduct | null | undefined>(
+    undefined,
+  );
   const [deleting, setDeleting] = useState<ErpProduct | null>(null);
   const [filter, setFilter] = useState<"active" | "all">("active");
 
@@ -128,19 +142,24 @@ export function ErpProductsPage() {
   const [movementDescription, setMovementDescription] = useState("");
   const [addStockOnImport, setAddStockOnImport] = useState(true);
   const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<NfeXmlImportResult | null>(null);
+  const [importResult, setImportResult] = useState<NfeXmlImportResult | null>(
+    null,
+  );
 
   async function reload() {
     setBusy(true);
     setError("");
     try {
-      const [p, m] = await Promise.all([listErpProducts(), listErpStockMovements()]);
+      const [p, m] = await Promise.all([
+        listErpProducts(),
+        listErpStockMovements(),
+      ]);
       setProducts(p);
       setMovements(m);
       setMovementProductId((current) =>
         current && p.some((item) => String(item.id) === current)
           ? current
-          : p.find((item) => item.active)?.id?.toString() ?? "",
+          : (p.find((item) => item.active)?.id?.toString() ?? ""),
       );
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -186,11 +205,9 @@ export function ErpProductsPage() {
     setNotice("");
     try {
       const productId = Number(movementProductId);
-      const quantity = Number(movementQuantity);
+      const quantity = movementQuantity.trim();
       if (!productId) throw new Error("Selecione um produto.");
-      if (!Number.isInteger(quantity) || quantity < 0) {
-        throw new Error("Informe uma quantidade inteira não negativa.");
-      }
+      if (!quantity) throw new Error("Informe a quantidade.");
       await addErpStockMovement({
         productId,
         kind: movementKind,
@@ -198,7 +215,10 @@ export function ErpProductsPage() {
         date: movementDate,
         description: movementDescription.trim(),
       });
-      const [p, m] = await Promise.all([listErpProducts(), listErpStockMovements()]);
+      const [p, m] = await Promise.all([
+        listErpProducts(),
+        listErpStockMovements(),
+      ]);
       setProducts(p);
       setMovements(m);
       setMovementQuantity("1");
@@ -223,7 +243,10 @@ export function ErpProductsPage() {
     try {
       const xml = await file.text();
       const result = await importNfeXmlProducts(xml, addStockOnImport);
-      const [p, m] = await Promise.all([listErpProducts(), listErpStockMovements()]);
+      const [p, m] = await Promise.all([
+        listErpProducts(),
+        listErpStockMovements(),
+      ]);
       setProducts(p);
       setMovements(m);
       setImportResult(result);
@@ -262,12 +285,19 @@ export function ErpProductsPage() {
       <div className="list-tools">
         <label>
           Exibir{" "}
-          <select value={filter} onChange={(e) => setFilter(e.target.value as "active" | "all")}>
+          <select
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as "active" | "all")}
+          >
             <option value="active">Ativos</option>
             <option value="all">Todos</option>
           </select>
         </label>
-        <button className="action" disabled={busy} onClick={() => void reload()}>
+        <button
+          className="action"
+          disabled={busy}
+          onClick={() => void reload()}
+        >
           Atualizar
         </button>
       </div>
@@ -306,7 +336,9 @@ export function ErpProductsPage() {
                   <td>{p.unit}</td>
                   <td className="money">{formatMoney(p.costPrice)}</td>
                   <td className="money">{formatMoney(p.salePrice)}</td>
-                  <td className="money">{p.stockQuantity}</td>
+                  <td className="money">
+                    {formatStockQuantity(p.stockQuantity, decimal)}
+                  </td>
                   <td>
                     <StatusBadge
                       status={p.active ? "paid" : "cancelled"}
@@ -333,7 +365,9 @@ export function ErpProductsPage() {
                       onClick={() =>
                         void mutateProducts(
                           () => setErpProductActive(p.id, !p.active),
-                          p.active ? "Produto arquivado." : "Produto reativado.",
+                          p.active
+                            ? "Produto arquivado."
+                            : "Produto reativado.",
                         )
                       }
                     >
@@ -372,8 +406,10 @@ export function ErpProductsPage() {
         <fieldset>
           <legend>Importar produtos via XML de NF-e</legend>
           <p className="field-help">
-            Selecione o XML da NF-e (modelo 4.00). Os produtos são criados/atualizados pelo código (cProd) ou
-            pelo nome; o preço de custo vem do valor unitário e o preço de venda é preenchido se estiver zerado.
+            Selecione o XML da NF-e (modelo 4.00). Os produtos são
+            criados/atualizados pelo código (cProd) ou pelo nome; o preço de
+            custo vem do valor unitário e o preço de venda é preenchido se
+            estiver zerado.
           </p>
           <label>
             <input
@@ -397,18 +433,26 @@ export function ErpProductsPage() {
             <div>
               <p role="status">
                 XML importado
-                {importResult.issuerName ? ` (emitente: ${importResult.issuerName}` : " ("}
-                {importResult.invoiceNumber ? `, NF-e nº ${importResult.invoiceNumber}` : ""}
+                {importResult.issuerName
+                  ? ` (emitente: ${importResult.issuerName}`
+                  : " ("}
+                {importResult.invoiceNumber
+                  ? `, NF-e nº ${importResult.invoiceNumber}`
+                  : ""}
                 {importResult.series ? `, série ${importResult.series}` : ""}
-                ): {importResult.created} criado(s), {importResult.updated} atualizado(s),{" "}
-                {importResult.unchanged} sem alteração
-                {importResult.stockEntered > 0
-                  ? `, entrada de ${importResult.stockEntered} unidade(s) no estoque.`
-                  : "."}
+                ): {importResult.created} criado(s), {importResult.updated}{" "}
+                atualizado(s), {importResult.unchanged} sem alteração
+                {importResult.stockAlreadyImported
+                  ? "; a entrada de estoque deste XML já havia sido registrada."
+                  : importResult.stockEntered !== "0"
+                    ? `, entrada de ${formatStockQuantity(importResult.stockEntered, decimal)} unidade(s) no estoque.`
+                    : "."}
               </p>
               <div className="table-scroll">
                 <table>
-                  <caption className="sr-only">Produtos importados do XML</caption>
+                  <caption className="sr-only">
+                    Produtos importados do XML
+                  </caption>
                   <thead>
                     <tr>
                       <th>Produto</th>
@@ -426,7 +470,9 @@ export function ErpProductsPage() {
                         <th scope="row">{item.name}</th>
                         <td>{item.code || "—"}</td>
                         <td>{item.unit}</td>
-                        <td className="money">{item.quantity}</td>
+                        <td className="money">
+                          {formatStockQuantity(item.quantity, decimal)}
+                        </td>
                         <td className="money">{formatMoney(item.unitPrice)}</td>
                         <td className="money">{formatMoney(item.total)}</td>
                         <td>
@@ -448,9 +494,14 @@ export function ErpProductsPage() {
         <fieldset>
           <legend>Movimentar estoque</legend>
           {products && products.length === 0 ? (
-            <p className="field-help">Cadastre um produto antes de movimentar o estoque.</p>
+            <p className="field-help">
+              Cadastre um produto antes de movimentar o estoque.
+            </p>
           ) : (
-            <form className="storage-gate-actions" onSubmit={(e) => void addMovement(e)}>
+            <form
+              className="storage-gate-actions"
+              onSubmit={(e) => void addMovement(e)}
+            >
               <label htmlFor="erp-move-product">Produto</label>
               <select
                 id="erp-move-product"
@@ -459,7 +510,8 @@ export function ErpProductsPage() {
               >
                 {(products ?? []).map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} (estoque: {p.stockQuantity})
+                    {p.name} (estoque:{" "}
+                    {formatStockQuantity(p.stockQuantity, decimal)})
                   </option>
                 ))}
               </select>
@@ -467,7 +519,9 @@ export function ErpProductsPage() {
               <select
                 id="erp-move-kind"
                 value={movementKind}
-                onChange={(e) => setMovementKind(e.target.value as StockMovementKind)}
+                onChange={(e) =>
+                  setMovementKind(e.target.value as StockMovementKind)
+                }
               >
                 <option value="in">Entrada</option>
                 <option value="out">Saída</option>
@@ -478,9 +532,8 @@ export function ErpProductsPage() {
               </label>
               <input
                 id="erp-move-quantity"
-                type="number"
-                min={0}
-                step={1}
+                type="text"
+                inputMode="decimal"
                 required
                 value={movementQuantity}
                 onChange={(e) => setMovementQuantity(e.target.value)}
@@ -530,7 +583,9 @@ export function ErpProductsPage() {
                   <td>
                     <StatusBadge status={m.kind} label={statusLabel(m.kind)} />
                   </td>
-                  <td className="money">{m.quantity}</td>
+                  <td className="money">
+                    {formatStockQuantity(m.quantity, decimal)}
+                  </td>
                   <td>{m.description || "—"}</td>
                 </tr>
               ))}
@@ -571,16 +626,18 @@ export function ErpProductsPage() {
             setError("");
           }}
           onConfirm={() =>
-            void mutateProducts(() => deleteErpProduct(deleting.id), "Produto excluído.").then(
-              (ok) => {
-                if (ok) setDeleting(null);
-              },
-            )
+            void mutateProducts(
+              () => deleteErpProduct(deleting.id),
+              "Produto excluído.",
+            ).then((ok) => {
+              if (ok) setDeleting(null);
+            })
           }
         />
       )}
       <p className="field-help">
-        Valores em {currencyLabel}. O estoque não aceita saída maior que o saldo disponível.
+        Valores em {currencyLabel}. O estoque aceita até quatro casas decimais e
+        não permite saída maior que o saldo disponível.
       </p>
     </section>
   );

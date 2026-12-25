@@ -135,9 +135,7 @@ pub async fn storage_status(
     tauri::async_runtime::spawn_blocking(move || {
         Ok(state
             .lock()
-            .map_err(|_| {
-                "Acesso interrompido. Reinicie a aplicação."
-            })?
+            .map_err(|_| "Acesso interrompido. Reinicie a aplicação.")?
             .retry())
     })
     .await
@@ -902,7 +900,6 @@ pub async fn set_active_profile(
     })
     .await
 }
-
 
 // ERP Empresa (baseado no ERP Aberto, local-first; disponível apenas no perfil Empresa).
 #[tauri::command]

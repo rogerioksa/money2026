@@ -70,12 +70,16 @@ export interface MeiTransactionInput {
   docIssued: boolean;
 }
 
-export const getCompanyProfile = () => call<CompanyProfile>("get_company_profile");
+export const getCompanyProfile = () =>
+  call<CompanyProfile>("get_company_profile");
 export const saveCompanyProfile = (input: CompanyProfileInput) =>
   call<CompanyProfile>("save_company_profile", { input });
-export const listMeiCategories = () => call<MeiCategory[]>("list_mei_categories");
-export const setMeiCategoryActivity = (categoryId: number, activity: MeiActivity | null) =>
-  call<MeiCategory[]>("set_mei_category_activity", { categoryId, activity });
+export const listMeiCategories = () =>
+  call<MeiCategory[]>("list_mei_categories");
+export const setMeiCategoryActivity = (
+  categoryId: number,
+  activity: MeiActivity | null,
+) => call<MeiCategory[]>("set_mei_category_activity", { categoryId, activity });
 export const getMeiReport = (month: string) =>
   call<MeiReportData>("get_mei_report", { month });
 export const saveMeiTransaction = (input: MeiTransactionInput) =>

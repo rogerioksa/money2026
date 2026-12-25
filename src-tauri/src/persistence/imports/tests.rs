@@ -35,6 +35,36 @@ fn row(amount: i64) -> ImportRow {
 }
 
 #[test]
+fn qif_and_pasted_text_use_legacy_statement_parser() {
+    let (_dir, db) = setup();
+    let qif = "!Type:Bank\nD03/15/2026\nT-42.50\nPSupermercado\n^\n";
+    let preview = db
+        .prepare_import(qif.into(), "qif".into(), None, 1)
+        .unwrap();
+    assert_eq!(preview.rows.len(), 1);
+    assert_eq!(preview.rows[0].row.movement.amount, 4_250);
+    assert_eq!(preview.rows[0].row.movement.kind, "expense");
+    assert_eq!(preview.rows[0].row.movement.date, "2026-03-15");
+    assert_eq!(preview.rows[0].row.movement.description, "SUPERMERCADO");
+
+    let text = "20/10/2026 Pix recebido R$ 1.165,60 R$ 1.222,27 Saulo P. Lima - Me\n";
+    let preview = db
+        .prepare_import(text.into(), "text".into(), None, 1)
+        .unwrap();
+    assert_eq!(preview.rows.len(), 1);
+    assert_eq!(preview.rows[0].row.movement.amount, 116_560);
+    assert_eq!(preview.rows[0].row.movement.kind, "income");
+    assert!(db.list_transactions().unwrap().is_empty());
+
+    let card_text = "Compra Data Descrição\n20/12 AUTO PECAS 02/02 161,43\n";
+    assert!(db
+        .prepare_import(card_text.into(), "text".into(), None, 1)
+        .err()
+        .unwrap()
+        .contains("cartão"));
+}
+
+#[test]
 fn card_statement_cannot_be_mapped_to_bank_even_with_ofx_tag_whitespace() {
     let (_dir, db) = setup();
     for tag in ["CCSTMTRS", " ccstmtrs "] {

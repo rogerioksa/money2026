@@ -4,12 +4,14 @@ import { useFormatting } from "../../app/SettingsContext";
 import {
   deleteErpNfe,
   listErpNfe,
+  listErpPartners,
   listErpSales,
   saveErpNfe,
   setErpNfeStatus,
   statusLabel,
   type ErpNfe,
   type ErpNfeInput,
+  type ErpPartner,
   type ErpSale,
   type NfeStatus,
 } from "../../services/erp";
@@ -18,6 +20,7 @@ import { ConfirmDelete, ErpPageHeader, StatusBadge } from "./ErpCommon";
 function NfeForm({
   nfe,
   sales,
+  partners,
   busy,
   currencyLabel,
   decimal,
@@ -27,6 +30,7 @@ function NfeForm({
 }: {
   nfe: ErpNfe | null;
   sales: ErpSale[];
+  partners: ErpPartner[];
   busy: boolean;
   currencyLabel: string;
   decimal: string;
@@ -35,6 +39,9 @@ function NfeForm({
   onSave: (input: ErpNfeInput) => Promise<void>;
 }) {
   const [saleId, setSaleId] = useState(nfe?.saleId ? String(nfe.saleId) : "");
+  const [partnerId, setPartnerId] = useState(
+    nfe?.partnerId ? String(nfe.partnerId) : "",
+  );
   const [number, setNumber] = useState(nfe?.number ?? "");
   const [series, setSeries] = useState(nfe?.series ?? "");
   const [accessKey, setAccessKey] = useState(nfe?.accessKey ?? "");
@@ -61,6 +68,7 @@ function NfeForm({
       await onSave({
         id: nfe?.id ?? null,
         saleId: saleId ? Number(saleId) : null,
+        partnerId: partnerId ? Number(partnerId) : null,
         number: number.trim(),
         series: series.trim(),
         accessKey: accessKey.trim() || null,
@@ -83,11 +91,29 @@ function NfeForm({
       )}
       <fieldset disabled={busy}>
         <label htmlFor="erp-nfe-sale">Venda vinculada</label>
-        <select id="erp-nfe-sale" value={saleId} onChange={(e) => onSaleChange(e.target.value)}>
+        <select
+          id="erp-nfe-sale"
+          value={saleId}
+          onChange={(e) => onSaleChange(e.target.value)}
+        >
           <option value="">Sem vínculo</option>
           {sales.map((s) => (
             <option key={s.id} value={s.id}>
               {s.description} — {s.date}
+            </option>
+          ))}
+        </select>
+        <label htmlFor="erp-nfe-partner">Cliente/Fornecedor (emitente)</label>
+        <select
+          id="erp-nfe-partner"
+          value={partnerId}
+          onChange={(e) => setPartnerId(e.target.value)}
+        >
+          <option value="">Sem vínculo</option>
+          {partners.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+              {p.active ? "" : " (arquivado)"}
             </option>
           ))}
         </select>
@@ -110,7 +136,8 @@ function NfeForm({
         <label htmlFor="erp-nfe-key">Chave de acesso</label>
         <input
           id="erp-nfe-key"
-          maxLength={60}
+          maxLength={44}
+          inputMode="numeric"
           value={accessKey}
           onChange={(e) => setAccessKey(e.target.value)}
           placeholder="Opcional (44 dígitos)"
@@ -149,8 +176,9 @@ function NfeForm({
           onChange={(e) => setNotes(e.target.value)}
         />
         <p className="field-help">
-          Use {decimal} como separador decimal. O controle é local (não emite NF-e
-          automaticamente).
+          Use {decimal} como separador decimal. A chave de acesso tem 44 dígitos
+          e pode vir do XML importado ou da NF-e emitida. O controle é local
+          (não emite NF-e automaticamente).
         </p>
         <button className="action primary" type="submit">
           {busy ? "Salvando..." : "Salvar NF-e"}
@@ -161,10 +189,17 @@ function NfeForm({
 }
 
 export function ErpNfePage() {
-  const { formatMoney, displayDate, currencyLabel, decimal, parseMoney, moneyInput } =
-    useFormatting();
+  const {
+    formatMoney,
+    displayDate,
+    currencyLabel,
+    decimal,
+    parseMoney,
+    moneyInput,
+  } = useFormatting();
   const [items, setItems] = useState<ErpNfe[] | null>(null);
   const [sales, setSales] = useState<ErpSale[]>([]);
+  const [partners, setPartners] = useState<ErpPartner[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -175,9 +210,14 @@ export function ErpNfePage() {
     setBusy(true);
     setError("");
     try {
-      const [nfeRows, saleRows] = await Promise.all([listErpNfe(), listErpSales()]);
+      const [nfeRows, saleRows, partnerRows] = await Promise.all([
+        listErpNfe(),
+        listErpSales(),
+        listErpPartners(),
+      ]);
       setItems(nfeRows);
       setSales(saleRows);
+      setPartners(partnerRows);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -210,7 +250,8 @@ export function ErpNfePage() {
   }
 
   async function save(input: ErpNfeInput) {
-    if (await mutate(() => saveErpNfe(input), "NF-e salva.")) setEditing(undefined);
+    if (await mutate(() => saveErpNfe(input), "NF-e salva."))
+      setEditing(undefined);
   }
 
   const rows = items ?? [];
@@ -222,7 +263,7 @@ export function ErpNfePage() {
     <section aria-label="Notas fiscais (NF-e)">
       <ErpPageHeader
         title="Notas fiscais (NF-e)"
-        description="Controle local de NF-e emitidas (integração de emissão não habilitada)."
+        description="Controle local de NF-e recebidas (XML) e emitidas, com chave de acesso e emitente (integração de emissão não habilitada)."
         action={
           <button
             className="action primary"
@@ -238,7 +279,11 @@ export function ErpNfePage() {
         }
       />
       <div className="list-tools">
-        <button className="action" disabled={busy} onClick={() => void reload()}>
+        <button
+          className="action"
+          disabled={busy}
+          onClick={() => void reload()}
+        >
           Atualizar
         </button>
       </div>
@@ -267,6 +312,8 @@ export function ErpNfePage() {
                 <tr>
                   <th>Número</th>
                   <th>Série</th>
+                  <th>Cliente/Fornecedor</th>
+                  <th>Chave de acesso</th>
                   <th>Venda</th>
                   <th className="money">Valor</th>
                   <th>Emissão</th>
@@ -279,11 +326,16 @@ export function ErpNfePage() {
                   <tr key={n.id}>
                     <th scope="row">{n.number || "—"}</th>
                     <td>{n.series || "—"}</td>
+                    <td>{n.partnerName || "—"}</td>
+                    <td className="access-key">{n.accessKey || "—"}</td>
                     <td>{n.saleDescription || "—"}</td>
                     <td className="money">{formatMoney(n.amount)}</td>
                     <td>{n.issuedAt ? displayDate(n.issuedAt) : "—"}</td>
                     <td>
-                      <StatusBadge status={n.status} label={statusLabel(n.status)} />
+                      <StatusBadge
+                        status={n.status}
+                        label={statusLabel(n.status)}
+                      />
                     </td>
                     <td className="row-actions">
                       <button
@@ -304,7 +356,10 @@ export function ErpNfePage() {
                           disabled={busy}
                           aria-label={`Emitir NF-e ${n.number || n.id}`}
                           onClick={() =>
-                            void mutate(() => setErpNfeStatus(n.id, "issued"), "NF-e marcada como emitida.")
+                            void mutate(
+                              () => setErpNfeStatus(n.id, "issued"),
+                              "NF-e marcada como emitida.",
+                            )
                           }
                         >
                           Emitir
@@ -316,7 +371,10 @@ export function ErpNfePage() {
                           disabled={busy}
                           aria-label={`Cancelar NF-e ${n.number || n.id}`}
                           onClick={() =>
-                            void mutate(() => setErpNfeStatus(n.id, "cancelled"), "NF-e cancelada.")
+                            void mutate(
+                              () => setErpNfeStatus(n.id, "cancelled"),
+                              "NF-e cancelada.",
+                            )
                           }
                         >
                           Cancelar
@@ -339,7 +397,7 @@ export function ErpNfePage() {
                 ))}
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="empty-row">
+                    <td colSpan={9} className="empty-row">
                       Nenhuma NF-e cadastrada.
                     </td>
                   </tr>
@@ -363,6 +421,7 @@ export function ErpNfePage() {
           <NfeForm
             nfe={editing}
             sales={sales}
+            partners={partners}
             busy={busy}
             currencyLabel={currencyLabel}
             decimal={decimal}
@@ -383,9 +442,11 @@ export function ErpNfePage() {
             setError("");
           }}
           onConfirm={() =>
-            void mutate(() => deleteErpNfe(deleting.id), "NF-e excluída.").then((ok) => {
-              if (ok) setDeleting(null);
-            })
+            void mutate(() => deleteErpNfe(deleting.id), "NF-e excluída.").then(
+              (ok) => {
+                if (ok) setDeleting(null);
+              },
+            )
           }
         />
       )}

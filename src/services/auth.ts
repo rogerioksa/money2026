@@ -21,7 +21,8 @@ export interface ProfileInput {
 }
 
 function ensureDesktop() {
-  if (!isTauri()) throw new Error("Abra a aplicação desktop para acessar os dados locais.");
+  if (!isTauri())
+    throw new Error("Abra a aplicação desktop para acessar os dados locais.");
 }
 
 export async function authStatus(): Promise<AuthStatus> {
@@ -40,7 +41,10 @@ export async function authLogout(): Promise<AuthStatus> {
   ensureDesktop();
   return invoke("auth_logout");
 }
-export async function authChangePassword(current: string, next: string): Promise<AuthStatus> {
+export async function authChangePassword(
+  current: string,
+  next: string,
+): Promise<AuthStatus> {
   ensureDesktop();
   return invoke("auth_change_password", { current, next });
 }
@@ -52,7 +56,10 @@ export async function createProfile(input: ProfileInput): Promise<Profile> {
   ensureDesktop();
   return invoke("create_profile", { input });
 }
-export async function updateProfile(id: number, input: ProfileInput): Promise<Profile> {
+export async function updateProfile(
+  id: number,
+  input: ProfileInput,
+): Promise<Profile> {
   ensureDesktop();
   return invoke("update_profile", { id, input });
 }

@@ -30,8 +30,8 @@ export function KeyboardShortcuts({ onClose }: { onClose: () => void }) {
       dismissOnBackdrop
     >
       <p className="field-help">
-        Use estes atalhos para navegar e cadastrar sem mouse. Atalhos globais não
-        funcionam enquanto um campo de texto está recebendo digitação.
+        Use estes atalhos para navegar e cadastrar sem mouse. Atalhos globais
+        não funcionam enquanto um campo de texto está recebendo digitação.
       </p>
       <div className="shortcuts-list" role="list" aria-label="Lista de atalhos">
         {SHORTCUTS.map((s) => (

@@ -42,8 +42,12 @@ fn validate_month(month: &str) -> Result<(String, String), String> {
     if !ok {
         return Err("Mês inválido. Use o formato AAAA-MM.".into());
     }
-    let year: i64 = month[0..4].parse().map_err(|_| "Ano inválido.".to_string())?;
-    let month_number: i64 = month[5..7].parse().map_err(|_| "Mês inválido.".to_string())?;
+    let year: i64 = month[0..4]
+        .parse()
+        .map_err(|_| "Ano inválido.".to_string())?;
+    let month_number: i64 = month[5..7]
+        .parse()
+        .map_err(|_| "Mês inválido.".to_string())?;
     if !(1..=12).contains(&month_number) || !(1..=9999).contains(&year) {
         return Err("Mês inválido. Use o formato AAAA-MM.".into());
     }
@@ -97,7 +101,10 @@ fn clean_optional(value: &str, max: usize, label: &str) -> Result<Option<String>
     Ok(Some(value.to_owned()))
 }
 
-fn read_company_profile(connection: &Connection, profile_id: i64) -> Result<CompanyProfile, String> {
+fn read_company_profile(
+    connection: &Connection,
+    profile_id: i64,
+) -> Result<CompanyProfile, String> {
     connection
         .query_row(
             "SELECT id, name, document, legal_name, city FROM profiles WHERE id = ?1",
@@ -318,8 +325,7 @@ impl Database {
                 .clone()
                 .or_else(|| category_activity.clone())
                 .unwrap_or_else(|| "services".to_string());
-            let activity_from_category =
-                activity_override.is_none() && category_activity.is_some();
+            let activity_from_category = activity_override.is_none() && category_activity.is_some();
             if activity_override.is_none() && category_activity.is_none() {
                 unclassified_count += 1;
             }

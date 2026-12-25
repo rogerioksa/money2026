@@ -34,10 +34,11 @@ fn local_password_setup_login_and_change() {
     assert!(db
         .auth_change_password("errada".into(), "novasenha".into())
         .is_err());
-    assert!(db
-        .auth_change_password("senha123".into(), "novasenha".into())
-        .unwrap()
-        .authenticated);
+    assert!(
+        db.auth_change_password("senha123".into(), "novasenha".into())
+            .unwrap()
+            .authenticated
+    );
     assert!(db.auth_login("senha123".into()).is_err());
     assert!(db.auth_login("novasenha".into()).unwrap().authenticated);
 }

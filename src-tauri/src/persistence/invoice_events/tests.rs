@@ -262,7 +262,10 @@ fn invoice_events_are_isolated_between_profiles() {
     assert!(db.save_invoice_event(foreign_account).is_err());
     db.set_active_profile(1).unwrap();
     assert_eq!(read(&db.connection, invoice).unwrap().len(), 1);
-    assert_eq!(read(&db.connection, invoice).unwrap()[0].input.id, Some(event_id));
+    assert_eq!(
+        read(&db.connection, invoice).unwrap()[0].input.id,
+        Some(event_id)
+    );
     assert!(db.void_invoice_event(own_id).is_err());
     assert!(read(&db.connection, 2).unwrap().is_empty());
     validate_backup(&db.connection).unwrap();

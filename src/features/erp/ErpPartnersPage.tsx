@@ -115,13 +115,20 @@ function PartnerForm({
 export function ErpPartnersPage() {
   const catalog = useCatalog(listErpPartners);
   const [filter, setFilter] = useState<"active" | "all">("active");
-  const [editing, setEditing] = useState<ErpPartner | null | undefined>(undefined);
+  const [editing, setEditing] = useState<ErpPartner | null | undefined>(
+    undefined,
+  );
   const [deleting, setDeleting] = useState<ErpPartner | null>(null);
   const partners = catalog.items ?? [];
   const visible = partners.filter((p) => filter === "all" || p.active);
 
   async function save(input: ErpPartnerInput) {
-    if (await catalog.mutate(() => saveErpPartner(input), "Cliente/fornecedor salvo.")) {
+    if (
+      await catalog.mutate(
+        () => saveErpPartner(input),
+        "Cliente/fornecedor salvo.",
+      )
+    ) {
       setEditing(undefined);
     }
   }
@@ -147,12 +154,19 @@ export function ErpPartnersPage() {
       <div className="list-tools">
         <label>
           Exibir{" "}
-          <select value={filter} onChange={(e) => setFilter(e.target.value as "active" | "all")}>
+          <select
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as "active" | "all")}
+          >
             <option value="active">Ativos</option>
             <option value="all">Todos</option>
           </select>
         </label>
-        <button className="action" disabled={catalog.busy} onClick={catalog.reload}>
+        <button
+          className="action"
+          disabled={catalog.busy}
+          onClick={catalog.reload}
+        >
           Atualizar
         </button>
       </div>
@@ -170,7 +184,9 @@ export function ErpPartnersPage() {
       {catalog.items && (
         <div className="table-scroll">
           <table>
-            <caption className="sr-only">Clientes e fornecedores cadastrados</caption>
+            <caption className="sr-only">
+              Clientes e fornecedores cadastrados
+            </caption>
             <thead>
               <tr>
                 <th>Nome</th>
@@ -187,7 +203,9 @@ export function ErpPartnersPage() {
                   <th scope="row">{p.name}</th>
                   <td>{partnerKindLabel(p.kind)}</td>
                   <td>{p.document || "—"}</td>
-                  <td>{[p.email, p.phone].filter(Boolean).join(" · ") || "—"}</td>
+                  <td>
+                    {[p.email, p.phone].filter(Boolean).join(" · ") || "—"}
+                  </td>
                   <td>
                     <StatusBadge
                       status={p.active ? "paid" : "cancelled"}
@@ -213,7 +231,9 @@ export function ErpPartnersPage() {
                       onClick={() =>
                         void catalog.mutate(
                           () => setErpPartnerActive(p.id, !p.active),
-                          p.active ? "Registro arquivado." : "Registro reativado.",
+                          p.active
+                            ? "Registro arquivado."
+                            : "Registro reativado.",
                         )
                       }
                     >
@@ -249,7 +269,9 @@ export function ErpPartnersPage() {
       {editing !== undefined && (
         <Editor
           modal={false}
-          title={editing ? "Editar cliente/fornecedor" : "Novo cliente/fornecedor"}
+          title={
+            editing ? "Editar cliente/fornecedor" : "Novo cliente/fornecedor"
+          }
           busy={catalog.busy}
           error={catalog.error}
           onClose={() => {

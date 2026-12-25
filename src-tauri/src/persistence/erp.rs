@@ -11,9 +11,11 @@ pub(super) fn ensure_business(db: &Database) -> Result<i64, String> {
     let profile_id = db.active_profile_id()?;
     let kind: String = db
         .connection
-        .query_row("SELECT kind FROM profiles WHERE id = ?1", [profile_id], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT kind FROM profiles WHERE id = ?1",
+            [profile_id],
+            |row| row.get(0),
+        )
         .map_err(storage_error)?;
     if kind != "business" {
         return Err("Os módulos ERP estão disponíveis apenas no perfil Empresa.".into());
@@ -57,6 +59,18 @@ fn validate_money(value: i64, label: &str) -> Result<(), String> {
         return Err(format!("{label}: valor inválido."));
     }
     Ok(())
+}
+
+pub(super) fn normalize_access_key(value: Option<&str>) -> Result<Option<String>, String> {
+    let Some(value) = value else { return Ok(None) };
+    let key: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    if key.is_empty() {
+        return Ok(None);
+    }
+    if key.chars().count() != 44 || !key.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Chave de acesso: informe os 44 dígitos da NF-e.".into());
+    }
+    Ok(Some(key))
 }
 
 fn validate_date(value: &str, label: &str) -> Result<String, String> {
@@ -105,9 +119,66 @@ fn normalize_status(status: &str, allowed: &[&str], label: &str) -> Result<Strin
 
 fn validate_quantity(quantity: i64, label: &str) -> Result<(), String> {
     if !(1..=1_000_000).contains(&quantity) {
-        return Err(format!("{label}: informe uma quantidade entre 1 e 1.000.000."));
+        return Err(format!(
+            "{label}: informe uma quantidade entre 1 e 1.000.000."
+        ));
     }
     Ok(())
+}
+
+pub(super) const STOCK_QUANTITY_SCALE: i64 = 10_000;
+const MAX_STOCK_QUANTITY: i64 = 1_000_000_000 * STOCK_QUANTITY_SCALE;
+
+pub(super) fn format_stock_quantity(quantity: i64) -> String {
+    let whole = quantity / STOCK_QUANTITY_SCALE;
+    let fraction = quantity % STOCK_QUANTITY_SCALE;
+    if fraction == 0 {
+        return whole.to_string();
+    }
+    format!("{whole}.{fraction:04}")
+        .trim_end_matches('0')
+        .to_string()
+}
+
+pub(super) fn parse_stock_quantity(raw: &str) -> Result<i64, String> {
+    let raw = raw.trim();
+    let raw = raw.strip_prefix('+').unwrap_or(raw);
+    if raw.is_empty() || (raw.contains(',') && raw.contains('.')) {
+        return Err("Quantidade inválida. Use até quatro casas decimais.".into());
+    }
+    let normalized = raw.replace(',', ".");
+    let mut parts = normalized.split('.');
+    let whole = parts.next().unwrap_or("");
+    let fraction = parts.next().unwrap_or("");
+    if parts.next().is_some()
+        || (whole.is_empty() && fraction.is_empty())
+        || !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+        || fraction.len() > 4
+    {
+        return Err("Quantidade inválida. Use até quatro casas decimais.".into());
+    }
+    let whole = if whole.is_empty() {
+        0
+    } else {
+        whole
+            .parse::<i64>()
+            .map_err(|_| "Quantidade inválida.".to_string())?
+    };
+    let fraction = if fraction.is_empty() {
+        0
+    } else {
+        fraction
+            .parse::<i64>()
+            .map_err(|_| "Quantidade inválida.".to_string())?
+            * 10i64.pow((4 - fraction.len()) as u32)
+    };
+    let quantity = whole
+        .checked_mul(STOCK_QUANTITY_SCALE)
+        .and_then(|value| value.checked_add(fraction))
+        .filter(|value| *value <= MAX_STOCK_QUANTITY)
+        .ok_or("Quantidade excede o limite permitido.")?;
+    Ok(quantity)
 }
 
 fn compute_total(quantity: i64, unit_price: i64) -> Result<i64, String> {
@@ -293,7 +364,7 @@ pub struct ErpProduct {
     pub unit: String,
     pub sale_price: i64,
     pub cost_price: i64,
-    pub stock_quantity: i64,
+    pub stock_quantity: String,
     pub active: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -326,7 +397,7 @@ pub(super) fn products(
                 unit: row.get(3)?,
                 sale_price: row.get(4)?,
                 cost_price: row.get(5)?,
-                stock_quantity: row.get(6)?,
+                stock_quantity: format_stock_quantity(row.get(6)?),
                 active: row.get::<_, i64>(7)? == 1,
                 created_at: row.get(8)?,
                 updated_at: row.get(9)?,
@@ -343,7 +414,7 @@ pub struct ErpStockMovement {
     pub product_id: i64,
     pub product_name: String,
     pub kind: String,
-    pub quantity: i64,
+    pub quantity: String,
     pub date: String,
     pub description: String,
     pub created_at: String,
@@ -354,7 +425,7 @@ pub struct ErpStockMovement {
 pub struct ErpStockMovementInput {
     pub product_id: i64,
     pub kind: String,
-    pub quantity: i64,
+    pub quantity: String,
     pub date: String,
     pub description: String,
 }
@@ -373,7 +444,7 @@ fn stock_movements(
                 product_id: row.get(1)?,
                 product_name: row.get(2)?,
                 kind: row.get(3)?,
-                quantity: row.get(4)?,
+                quantity: format_stock_quantity(row.get(4)?),
                 date: row.get(5)?,
                 description: row.get(6)?,
                 created_at: row.get(7)?,
@@ -433,6 +504,18 @@ impl Database {
             .map_err(storage_error)?;
         if duplicate {
             return Err("Já existe um produto com esse nome.".into());
+        }
+        if let Some(sku) = sku.as_deref() {
+            let sku_duplicate: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM erp_products WHERE profile_id=?1 AND sku IS NOT NULL AND trim(sku)!='' AND lower(trim(sku))=lower(trim(?2)) AND (?3 IS NULL OR id!=?3))",
+                    params![profile_id, sku, input.id],
+                    |row| row.get(0),
+                )
+                .map_err(storage_error)?;
+            if sku_duplicate {
+                return Err("Já existe um produto com esse SKU.".into());
+            }
         }
         if let Some(id) = input.id {
             tx.execute(
@@ -515,10 +598,8 @@ impl Database {
             "adjustment" => "adjustment",
             _ => return Err("Tipo de movimentação inválido. Use in, out ou adjustment.".into()),
         };
-        if input.quantity < 0 || input.quantity > 1_000_000_000 {
-            return Err("Quantidade inválida.".into());
-        }
-        if kind != "adjustment" && input.quantity == 0 {
+        let quantity = parse_stock_quantity(&input.quantity)?;
+        if kind != "adjustment" && quantity == 0 {
             return Err("Informe uma quantidade maior que zero.".into());
         }
         let date = validate_date(&input.date, "Movimentação")?;
@@ -545,19 +626,20 @@ impl Database {
             .map_err(|_| "Produto não encontrado. Atualize a lista.".to_string())?;
         let next = match kind {
             "in" => current
-                .checked_add(input.quantity)
+                .checked_add(quantity)
+                .filter(|value| *value <= MAX_STOCK_QUANTITY)
                 .ok_or("Estoque resultante excede o limite.")?,
             "out" => {
-                if current - input.quantity < 0 {
+                if current < quantity {
                     return Err("Estoque insuficiente para esta saída.".into());
                 }
-                current - input.quantity
+                current - quantity
             }
-            _ => input.quantity,
+            _ => quantity,
         };
         tx.execute(
             "INSERT INTO erp_stock_movements(profile_id, product_id, kind, quantity, date, description) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![profile_id, input.product_id, kind, input.quantity, date, description],
+            params![profile_id, input.product_id, kind, quantity, date, description],
         )
         .map_err(storage_error)?;
         tx.execute(
@@ -837,7 +919,10 @@ impl Database {
         purchases(&self.connection, profile_id)
     }
 
-    pub fn save_erp_purchase(&mut self, input: ErpPurchaseInput) -> Result<Vec<ErpPurchase>, String> {
+    pub fn save_erp_purchase(
+        &mut self,
+        input: ErpPurchaseInput,
+    ) -> Result<Vec<ErpPurchase>, String> {
         let profile_id = ensure_business(self)?;
         if let Some(id) = input.id {
             validate_id(id)?;
@@ -853,7 +938,13 @@ impl Database {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage_error)?;
-        validate_reference(&tx, "erp_partners", input.partner_id, profile_id, "Fornecedor")?;
+        validate_reference(
+            &tx,
+            "erp_partners",
+            input.partner_id,
+            profile_id,
+            "Fornecedor",
+        )?;
         validate_reference(&tx, "erp_products", input.product_id, profile_id, "Produto")?;
         if let Some(id) = input.id {
             let exists: bool = tx
@@ -964,6 +1055,8 @@ pub struct ErpNfe {
     pub id: i64,
     pub sale_id: Option<i64>,
     pub sale_description: Option<String>,
+    pub partner_id: Option<i64>,
+    pub partner_name: Option<String>,
     pub number: String,
     pub series: String,
     pub access_key: Option<String>,
@@ -980,6 +1073,7 @@ pub struct ErpNfe {
 pub struct ErpNfeInput {
     pub id: Option<i64>,
     pub sale_id: Option<i64>,
+    pub partner_id: Option<i64>,
     pub number: String,
     pub series: String,
     pub access_key: Option<String>,
@@ -989,9 +1083,9 @@ pub struct ErpNfeInput {
     pub notes: Option<String>,
 }
 
-fn nfes(connection: &Connection, profile_id: i64) -> Result<Vec<ErpNfe>, String> {
+pub(super) fn nfes(connection: &Connection, profile_id: i64) -> Result<Vec<ErpNfe>, String> {
     let mut statement = connection
-        .prepare("SELECT n.id, n.sale_id, s.description, n.number, n.series, n.access_key, n.status, n.amount, n.issued_at, n.notes, n.created_at, n.updated_at FROM erp_nfe n LEFT JOIN erp_sales s ON s.id = n.sale_id WHERE n.profile_id = ?1 ORDER BY n.id DESC")
+        .prepare("SELECT n.id, n.sale_id, s.description, n.partner_id, p.name, n.number, n.series, n.access_key, n.status, n.amount, n.issued_at, n.notes, n.created_at, n.updated_at FROM erp_nfe n LEFT JOIN erp_sales s ON s.id = n.sale_id LEFT JOIN erp_partners p ON p.id = n.partner_id WHERE n.profile_id = ?1 ORDER BY n.id DESC")
         .map_err(storage_error)?;
     let rows = statement
         .query_map([profile_id], |row| {
@@ -999,15 +1093,17 @@ fn nfes(connection: &Connection, profile_id: i64) -> Result<Vec<ErpNfe>, String>
                 id: row.get(0)?,
                 sale_id: row.get(1)?,
                 sale_description: row.get(2)?,
-                number: row.get(3)?,
-                series: row.get(4)?,
-                access_key: row.get(5)?,
-                status: row.get(6)?,
-                amount: row.get(7)?,
-                issued_at: row.get(8)?,
-                notes: row.get(9)?,
-                created_at: row.get(10)?,
-                updated_at: row.get(11)?,
+                partner_id: row.get(3)?,
+                partner_name: row.get(4)?,
+                number: row.get(5)?,
+                series: row.get(6)?,
+                access_key: row.get(7)?,
+                status: row.get(8)?,
+                amount: row.get(9)?,
+                issued_at: row.get(10)?,
+                notes: row.get(11)?,
+                created_at: row.get(12)?,
+                updated_at: row.get(13)?,
             })
         })
         .map_err(storage_error)?;
@@ -1030,12 +1126,8 @@ impl Database {
         if number.chars().count() > 30 || series.chars().count() > 10 {
             return Err("Número ou série da NF-e muito longos.".into());
         }
-        let access_key = optional_field(input.access_key, 60, "Chave de acesso")?;
-        let status = normalize_status(
-            &input.status,
-            &["draft", "issued", "cancelled"],
-            "NF-e",
-        )?;
+        let access_key = normalize_access_key(input.access_key.as_deref())?;
+        let status = normalize_status(&input.status, &["draft", "issued", "cancelled"], "NF-e")?;
         validate_money(input.amount, "Valor da NF-e")?;
         let issued_at = optional_date(input.issued_at, "Emissão")?;
         let notes = optional_field(input.notes, 500, "Observações")?;
@@ -1044,6 +1136,25 @@ impl Database {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage_error)?;
         validate_reference(&tx, "erp_sales", input.sale_id, profile_id, "Venda")?;
+        validate_reference(
+            &tx,
+            "erp_partners",
+            input.partner_id,
+            profile_id,
+            "Cliente/Fornecedor",
+        )?;
+        if let Some(key) = access_key.as_deref() {
+            let key_duplicate: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM erp_nfe WHERE profile_id=?1 AND access_key=?2 AND (?3 IS NULL OR id!=?3))",
+                    params![profile_id, key, input.id],
+                    |row| row.get(0),
+                )
+                .map_err(storage_error)?;
+            if key_duplicate {
+                return Err("Já existe uma NF-e com essa chave de acesso.".into());
+            }
+        }
         if let Some(id) = input.id {
             let exists: bool = tx
                 .query_row(
@@ -1056,9 +1167,10 @@ impl Database {
                 return Err("NF-e não encontrada. Atualize a lista.".into());
             }
             tx.execute(
-                "UPDATE erp_nfe SET sale_id=?1, number=?2, series=?3, access_key=?4, status=?5, amount=?6, issued_at=?7, notes=?8, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?9 AND profile_id=?10",
+                "UPDATE erp_nfe SET sale_id=?1, partner_id=?2, number=?3, series=?4, access_key=?5, status=?6, amount=?7, issued_at=?8, notes=?9, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?10 AND profile_id=?11",
                 params![
                     input.sale_id,
+                    input.partner_id,
                     number,
                     series,
                     access_key,
@@ -1073,10 +1185,11 @@ impl Database {
             .map_err(storage_error)?;
         } else {
             tx.execute(
-                "INSERT INTO erp_nfe(profile_id, sale_id, number, series, access_key, status, amount, issued_at, notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO erp_nfe(profile_id, sale_id, partner_id, number, series, access_key, status, amount, issued_at, notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     profile_id,
                     input.sale_id,
+                    input.partner_id,
                     number,
                     series,
                     access_key,
@@ -1212,11 +1325,8 @@ impl Database {
         let description = required_text(&input.description, 200, "Descrição")?;
         validate_money(input.amount, "Valor")?;
         let due_date = validate_date(&input.due_date, "Vencimento")?;
-        let status = normalize_status(
-            &input.status,
-            &["pending", "paid", "cancelled"],
-            "cobrança",
-        )?;
+        let status =
+            normalize_status(&input.status, &["pending", "paid", "cancelled"], "cobrança")?;
         let notes = optional_field(input.notes, 500, "Observações")?;
         let tx = self
             .connection
@@ -1278,11 +1388,7 @@ impl Database {
     ) -> Result<Vec<ErpBilling>, String> {
         let profile_id = ensure_business(self)?;
         validate_id(id)?;
-        let status = normalize_status(
-            &status,
-            &["pending", "paid", "cancelled"],
-            "cobrança",
-        )?;
+        let status = normalize_status(&status, &["pending", "paid", "cancelled"], "cobrança")?;
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)

@@ -39,12 +39,18 @@ function BillingForm({
   moneyInput: (value: number) => string;
   onSave: (input: ErpBillingInput) => Promise<void>;
 }) {
-  const [partnerId, setPartnerId] = useState(billing?.partnerId ? String(billing.partnerId) : "");
-  const [saleId, setSaleId] = useState(billing?.saleId ? String(billing.saleId) : "");
+  const [partnerId, setPartnerId] = useState(
+    billing?.partnerId ? String(billing.partnerId) : "",
+  );
+  const [saleId, setSaleId] = useState(
+    billing?.saleId ? String(billing.saleId) : "",
+  );
   const [description, setDescription] = useState(billing?.description ?? "");
   const [amount, setAmount] = useState(moneyInput(billing?.amount ?? 0));
   const [dueDate, setDueDate] = useState(billing?.dueDate ?? localDate());
-  const [status, setStatus] = useState<BillingStatus>(billing?.status ?? "pending");
+  const [status, setStatus] = useState<BillingStatus>(
+    billing?.status ?? "pending",
+  );
   const [notes, setNotes] = useState(billing?.notes ?? "");
   const [error, setError] = useState("");
 
@@ -88,7 +94,11 @@ function BillingForm({
       )}
       <fieldset disabled={busy}>
         <label htmlFor="erp-billing-sale">Venda vinculada</label>
-        <select id="erp-billing-sale" value={saleId} onChange={(e) => onSaleChange(e.target.value)}>
+        <select
+          id="erp-billing-sale"
+          value={saleId}
+          onChange={(e) => onSaleChange(e.target.value)}
+        >
           <option value="">Sem vínculo</option>
           {sales.map((s) => (
             <option key={s.id} value={s.id}>
@@ -165,15 +175,23 @@ function BillingForm({
 }
 
 export function ErpBillingsPage() {
-  const { formatMoney, displayDate, currencyLabel, decimal, parseMoney, moneyInput } =
-    useFormatting();
+  const {
+    formatMoney,
+    displayDate,
+    currencyLabel,
+    decimal,
+    parseMoney,
+    moneyInput,
+  } = useFormatting();
   const [items, setItems] = useState<ErpBilling[] | null>(null);
   const [partners, setPartners] = useState<ErpPartner[]>([]);
   const [sales, setSales] = useState<ErpSale[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [editing, setEditing] = useState<ErpBilling | null | undefined>(undefined);
+  const [editing, setEditing] = useState<ErpBilling | null | undefined>(
+    undefined,
+  );
   const [deleting, setDeleting] = useState<ErpBilling | null>(null);
 
   async function reload() {
@@ -220,7 +238,8 @@ export function ErpBillingsPage() {
   }
 
   async function save(input: ErpBillingInput) {
-    if (await mutate(() => saveErpBilling(input), "Cobrança salva.")) setEditing(undefined);
+    if (await mutate(() => saveErpBilling(input), "Cobrança salva."))
+      setEditing(undefined);
   }
 
   const rows = items ?? [];
@@ -251,7 +270,11 @@ export function ErpBillingsPage() {
         }
       />
       <div className="list-tools">
-        <button className="action" disabled={busy} onClick={() => void reload()}>
+        <button
+          className="action"
+          disabled={busy}
+          onClick={() => void reload()}
+        >
           Atualizar
         </button>
       </div>
@@ -297,7 +320,10 @@ export function ErpBillingsPage() {
                     <td>{b.saleDescription || "—"}</td>
                     <td className="money">{formatMoney(b.amount)}</td>
                     <td>
-                      <StatusBadge status={b.status} label={statusLabel(b.status)} />
+                      <StatusBadge
+                        status={b.status}
+                        label={statusLabel(b.status)}
+                      />
                     </td>
                     <td className="row-actions">
                       <button
@@ -419,7 +445,10 @@ export function ErpBillingsPage() {
             setError("");
           }}
           onConfirm={() =>
-            void mutate(() => deleteErpBilling(deleting.id), "Cobrança excluída.").then((ok) => {
+            void mutate(
+              () => deleteErpBilling(deleting.id),
+              "Cobrança excluída.",
+            ).then((ok) => {
               if (ok) setDeleting(null);
             })
           }

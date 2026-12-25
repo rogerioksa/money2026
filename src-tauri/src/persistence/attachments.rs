@@ -373,7 +373,10 @@ mod profile_scope_tests {
             .store_attachment("transaction", business_tx, "receipt", "nota.png", &bytes)
             .unwrap();
         assert_ne!(business_attachment, personal_attachment);
-        assert_eq!(db.attachments("transaction", business_tx, 0).unwrap().len(), 1);
+        assert_eq!(
+            db.attachments("transaction", business_tx, 0).unwrap().len(),
+            1
+        );
         assert_eq!(
             db.attachment_data(business_attachment).unwrap().bytes,
             bytes
@@ -390,4 +393,3 @@ mod profile_scope_tests {
         assert!(db.remove_attachment(business_attachment).is_err());
     }
 }
-

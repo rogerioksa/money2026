@@ -424,7 +424,12 @@ impl Database {
         } else {
             tx.execute(
                 "INSERT INTO goals(name,target_amount,target_date,profile_id) VALUES(?1,?2,?3,?4)",
-                params![input.name, input.target_amount, input.target_date, profile_id],
+                params![
+                    input.name,
+                    input.target_amount,
+                    input.target_date,
+                    profile_id
+                ],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -437,7 +442,10 @@ impl Database {
         let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         if tx
-            .execute("DELETE FROM goals WHERE id=?1 AND profile_id=?2", params![id, profile_id])
+            .execute(
+                "DELETE FROM goals WHERE id=?1 AND profile_id=?2",
+                params![id, profile_id],
+            )
             .map_err(|e| e.to_string())?
             != 1
         {
@@ -585,7 +593,9 @@ mod profile_scope_tests {
             .unwrap()
             .remove(0)
             .id;
-        let goals = db.add_contribution(goal, 2_000, "2026-10-02".into()).unwrap();
+        let goals = db
+            .add_contribution(goal, 2_000, "2026-10-02".into())
+            .unwrap();
         let contribution = goals[0].contributions[0].id;
         let personal_profile = db.list_profiles().unwrap()[0].id;
         assert_eq!(db.materialize_recurrences("2026-10-31".into()).unwrap(), 1);
@@ -611,9 +621,7 @@ mod profile_scope_tests {
                 ..recurrence(account, category)
             })
             .is_err());
-        assert!(db
-            .save_recurrence(recurrence(account, category))
-            .is_err());
+        assert!(db.save_recurrence(recurrence(account, category)).is_err());
         assert!(db
             .save_goal(GoalInput {
                 id: Some(goal),
@@ -687,4 +695,3 @@ mod profile_scope_tests {
         assert!(db.delete_goal(business_goal).is_err());
     }
 }
-

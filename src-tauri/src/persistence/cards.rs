@@ -102,6 +102,16 @@ impl Database {
                 );
             }
         }
+        let duplicate: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM credit_cards WHERE profile_id=?1 AND lower(trim(name))=lower(trim(?2)) AND (?3 IS NULL OR id!=?3))",
+                params![profile_id, input.name, input.id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if duplicate {
+            return Err("Já existe um cartão com esse nome.".into());
+        }
         if let Some(id) = input.id {
             let changed=tx.execute("UPDATE credit_cards SET name=?1,institution=?2,last_four=?3,brand=?4,credit_limit=?5,closing_day=?6,due_day=?7,default_account_id=?8,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?9 AND profile_id=?10",params![input.name,input.institution,input.last_four,input.brand,input.credit_limit,input.closing_day,input.due_day,input.default_account_id,id,profile_id]).map_err(|e|e.to_string())?;
             if changed != 1 {
@@ -128,7 +138,10 @@ impl Database {
         let profile_id = self.active_profile_id()?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         if tx
-            .execute("DELETE FROM credit_cards WHERE id=?1 AND profile_id=?2", params![id, profile_id])
+            .execute(
+                "DELETE FROM credit_cards WHERE id=?1 AND profile_id=?2",
+                params![id, profile_id],
+            )
             .map_err(|_| "Não é possível excluir cartão com vínculos. Arquive-o.")?
             != 1
         {

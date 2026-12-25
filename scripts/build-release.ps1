@@ -18,7 +18,7 @@ try {
   if ($Config) { $arguments += @('--config', $Config) }
   & node.exe @arguments
   if ($LASTEXITCODE -ne 0) { throw "Release build failed ($LASTEXITCODE)" }
-  $bytes = [IO.File]::ReadAllBytes((Join-Path $repo 'src-tauri/target/release/dinheirovisk.exe'))
+  $bytes = [IO.File]::ReadAllBytes((Join-Path $repo 'src-tauri/target/release/Money26App.exe'))
   $utf8 = [Text.Encoding]::UTF8.GetString($bytes)
   $utf16 = [Text.Encoding]::Unicode.GetString($bytes)
   foreach ($prefix in @($repo, $env:USERPROFILE)) {

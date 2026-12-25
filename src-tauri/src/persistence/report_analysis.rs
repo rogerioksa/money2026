@@ -358,7 +358,12 @@ mod profile_scope_tests {
         .unwrap()
     }
 
-    fn add_profile_data(db: &mut Database, account: &str, category: &str, amount: i64) -> (i64, i64) {
+    fn add_profile_data(
+        db: &mut Database,
+        account: &str,
+        category: &str,
+        amount: i64,
+    ) -> (i64, i64) {
         db.save_account(AccountInput {
             id: None,
             name: account.into(),
@@ -412,38 +417,48 @@ mod profile_scope_tests {
         let personal = db.list_profiles().unwrap()[0].id;
         let (personal_account, personal_category) =
             add_profile_data(&mut db, "Conta Pessoal", "Mercado", 1_000);
-        db.save_card(serde_json::from_value(json!({
-            "name": "Cartão Pessoal",
-            "institution": "Banco",
-            "creditLimit": 10000,
-            "closingDay": 20,
-            "dueDay": 25,
-        }))
-        .unwrap())
+        db.save_card(
+            serde_json::from_value(json!({
+                "name": "Cartão Pessoal",
+                "institution": "Banco",
+                "creditLimit": 10000,
+                "closingDay": 20,
+                "dueDay": 25,
+            }))
+            .unwrap(),
+        )
         .unwrap();
-        db.save_purchase(serde_json::from_value(json!({
-            "cardId": 1,
-            "description": "Compra parcelada",
-            "date": "2026-03-01",
-            "amount": 1201,
-            "installmentCount": 3,
-            "categoryId": personal_category,
-            "merchant": "Loja",
-            "channel": "online",
-        }))
-        .unwrap())
+        db.save_purchase(
+            serde_json::from_value(json!({
+                "cardId": 1,
+                "description": "Compra parcelada",
+                "date": "2026-03-01",
+                "amount": 1201,
+                "installmentCount": 3,
+                "categoryId": personal_category,
+                "merchant": "Loja",
+                "channel": "online",
+            }))
+            .unwrap(),
+        )
         .unwrap();
         let mut f = filter("consumption", "category");
         let personal_consumption = db.report_analysis(f.clone()).unwrap();
         assert_eq!(personal_consumption.totals.expense, "2201");
         assert_eq!(
-            db.report_analysis(filter("cash", "method")).unwrap().totals.expense,
+            db.report_analysis(filter("cash", "method"))
+                .unwrap()
+                .totals
+                .expense,
             "1000"
         );
         let mut installments = filter("installments", "card");
         installments.to = "2026-05".into();
         assert_eq!(
-            db.report_analysis(installments.clone()).unwrap().totals.installments,
+            db.report_analysis(installments.clone())
+                .unwrap()
+                .totals
+                .installments,
             "1201"
         );
 
@@ -456,11 +471,17 @@ mod profile_scope_tests {
         db.set_active_profile(business.id).unwrap();
         assert_eq!(db.report_analysis(f.clone()).unwrap().totals.count, 0);
         assert_eq!(
-            db.report_analysis(filter("cash", "method")).unwrap().totals.count,
+            db.report_analysis(filter("cash", "method"))
+                .unwrap()
+                .totals
+                .count,
             0
         );
         assert_eq!(
-            db.report_analysis(installments.clone()).unwrap().totals.count,
+            db.report_analysis(installments.clone())
+                .unwrap()
+                .totals
+                .count,
             0
         );
         f.account_id = Some(personal_account);

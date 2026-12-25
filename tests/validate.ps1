@@ -27,7 +27,7 @@ if(!$SkipNative){Checked 'native' 'powershell.exe' @('-NoProfile','-ExecutionPol
 # Restore the normal production identity after building the isolated acceptance app.
 Checked 'production-bundle' 'npm.cmd' @('run','build:release')
 # Use .NET directly: Get-FileHash may be unavailable in inherited PowerShell module paths.
-$artifactHashes = foreach ($artifactPath in @('src-tauri/target/release/dinheirovisk.exe','src-tauri/target/release/bundle/nsis/Dinheirovisky_1.0.0_x64-setup.exe')) {
+$artifactHashes = foreach ($artifactPath in @('src-tauri/target/release/Money26App.exe','src-tauri/target/release/bundle/nsis/Money26_1.1.8_x64-setup.exe')) {
   $artifactStream = [IO.File]::OpenRead([IO.Path]::GetFullPath($artifactPath))
   $artifactHasher = [Security.Cryptography.SHA256]::Create()
   try {

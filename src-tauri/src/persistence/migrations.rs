@@ -21,6 +21,9 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0017_profile_scope_constraints.sql"),
     include_str!("../../migrations/0018_erp.sql"),
     include_str!("../../migrations/0019_company_mei.sql"),
+    include_str!("../../migrations/0020_erp_stock_precision_and_nfe_imports.sql"),
+    include_str!("../../migrations/0021_identity_uniqueness.sql"),
+    include_str!("../../migrations/0022_nfe_partner.sql"),
 ];
 
 pub(super) fn migrate(
@@ -62,7 +65,8 @@ pub(super) fn migrate(
             tx.commit()?;
             connection.execute_batch("PRAGMA foreign_keys=OFF;")?;
             let result: Result<(), Box<dyn Error>> = (|| {
-                let rebuild = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let rebuild =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
                 rebuild.execute_batch(source)?;
                 rebuild.execute(
                     "INSERT INTO schema_migrations (version, source) VALUES (?1, ?2)",
@@ -78,13 +82,22 @@ pub(super) fn migrate(
             let fk: Vec<String> = {
                 let mut stmt = connection.prepare("PRAGMA foreign_key_check")?;
                 let rows = stmt.query_map([], |r| {
-                    Ok(format!("{}:{}", r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                    Ok(format!(
+                        "{}:{}",
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?
+                    ))
                 })?;
                 rows.collect::<Result<_, _>>()?
             };
             connection.execute_batch("PRAGMA foreign_keys=ON;")?;
             if !fk.is_empty() {
-                return Err(format!("Migração {} quebrou integridade referencial: {}", idx + 1, fk.join(", ")).into());
+                return Err(format!(
+                    "Migração {} quebrou integridade referencial: {}",
+                    idx + 1,
+                    fk.join(", ")
+                )
+                .into());
             }
             tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         } else {
@@ -105,6 +118,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn database_enforces_case_insensitive_identity_uniqueness() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        assert!(connection
+            .execute_batch(
+                "INSERT INTO accounts(name,type) VALUES('Principal','checking'); INSERT INTO accounts(name,type) VALUES('PRINCIPAL','wallet');"
+            )
+            .is_err());
+        assert!(connection
+            .execute_batch(
+                "INSERT INTO categories(name,type) VALUES('Categoria Nova','expense'); INSERT INTO categories(name,type) VALUES('categoria nova','expense');"
+            )
+            .is_err());
+    }
+
+    #[test]
     fn failed_migration_rolls_back_schema_and_history() {
         let mut connection = Connection::open_in_memory().unwrap();
         let mut broken = MIGRATIONS.to_vec();
@@ -120,7 +149,9 @@ mod tests {
             .map(|index| index + 1)
             .unwrap_or(0);
         let applied: i64 = connection
-            .query_row("SELECT count(*) FROM schema_migrations", [], |row| row.get(0))
+            .query_row("SELECT count(*) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(applied, last_rebuild as i64);
         let probe: i64 = connection

@@ -56,10 +56,7 @@ fn transaction_id(db: &Database, description: &str) -> i64 {
 fn company_profile_requires_business_profile_and_saves_mei_data() {
     let dir = tempfile::tempdir().unwrap();
     let mut db = Database::open(&dir.path().join("db.sqlite3")).unwrap();
-    assert!(db
-        .company_profile()
-        .unwrap_err()
-        .contains("perfil Empresa"));
+    assert!(db.company_profile().unwrap_err().contains("perfil Empresa"));
     assert!(db
         .mei_report("2026-12".into())
         .unwrap_err()
@@ -202,7 +199,9 @@ fn mei_report_aggregates_income_by_activity_and_document() {
     assert_eq!(report.totals.total, 17_000);
 
     // Categoria "Vendas" como comércio: 2 receitas vão para revenda sem documento.
-    let categories = db.set_mei_category_activity(income_category, Some("commerce".into())).unwrap();
+    let categories = db
+        .set_mei_category_activity(income_category, Some("commerce".into()))
+        .unwrap();
     let category = categories.iter().find(|c| c.id == income_category).unwrap();
     assert_eq!(category.activity.as_deref(), Some("commerce"));
     let report = db.mei_report("2026-12".into()).unwrap();
@@ -252,8 +251,14 @@ fn mei_report_aggregates_income_by_activity_and_document() {
     assert_eq!(report.totals.total, 17_000);
 
     // Validações
-    assert!(db.mei_report("12/2026".into()).unwrap_err().contains("Mês inválido"));
-    assert!(db.mei_report("2026-13".into()).unwrap_err().contains("Mês inválido"));
+    assert!(db
+        .mei_report("12/2026".into())
+        .unwrap_err()
+        .contains("Mês inválido"));
+    assert!(db
+        .mei_report("2026-13".into())
+        .unwrap_err()
+        .contains("Mês inválido"));
     assert!(db
         .save_mei_transaction(MeiTransactionInput {
             transaction_id: first,
@@ -302,8 +307,14 @@ fn mei_report_is_isolated_between_business_profiles() {
 
     db.set_active_profile(first).unwrap();
     let report = db.mei_report("2026-12".into()).unwrap();
-    assert_eq!(report.company.document.as_deref(), Some("11.111.111/0001-11"));
+    assert_eq!(
+        report.company.document.as_deref(),
+        Some("11.111.111/0001-11")
+    );
 
     db.set_active_profile(1).unwrap();
-    assert!(db.mei_report("2026-12".into()).unwrap_err().contains("perfil Empresa"));
+    assert!(db
+        .mei_report("2026-12".into())
+        .unwrap_err()
+        .contains("perfil Empresa"));
 }

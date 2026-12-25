@@ -13,13 +13,13 @@ pub mod imports;
 pub mod invoice_events;
 pub mod mei;
 pub mod metadata;
-pub mod nfe_xml;
 mod migrations;
+pub mod nfe_xml;
 #[cfg(test)]
 mod performance_tests;
+pub mod planning;
 #[cfg(test)]
 mod profile_tests;
-pub mod planning;
 pub mod purchases;
 pub mod report_analysis;
 pub mod reports;
@@ -107,13 +107,13 @@ mod budget_settings_tests;
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
+mod dashboard_tests;
+#[cfg(test)]
 mod erp_tests;
 #[cfg(test)]
 mod mei_tests;
 #[cfg(test)]
 mod nfe_xml_tests;
-#[cfg(test)]
-mod dashboard_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

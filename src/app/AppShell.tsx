@@ -4,7 +4,11 @@ import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { CommandPalette } from "./CommandPalette";
 import { ThemeControl } from "./ThemeControl";
-import { getNavigationGroups, getNavigationItems, type Page } from "./navigation";
+import {
+  getNavigationGroups,
+  getNavigationItems,
+  type Page,
+} from "./navigation";
 import type { SearchRecord } from "../services/search";
 import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { useProfile } from "./AuthGate";
@@ -62,7 +66,12 @@ export function AppShell({
         setPaletteOpen(true);
         return;
       }
-      if (event.key === "F1" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      if (
+        event.key === "F1" &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey
+      ) {
         event.preventDefault();
         setShortcutsOpen((v) => !v);
         return;
@@ -76,8 +85,16 @@ export function AppShell({
           return;
         }
         const digitMap: Record<string, string> = {
-          "1": "home", "2": "transactions", "3": "accounts", "4": "cards", "5": "categories",
-          "6": "budgets", "7": "recurrences", "8": "goals", "9": "reports", "0": "settings",
+          "1": "home",
+          "2": "transactions",
+          "3": "accounts",
+          "4": "cards",
+          "5": "categories",
+          "6": "budgets",
+          "7": "recurrences",
+          "8": "goals",
+          "9": "reports",
+          "0": "settings",
         };
         const target = digitMap[key] as Page | undefined;
         if (target && items.some((i) => i.id === target)) {
@@ -168,7 +185,10 @@ export function AppShell({
             Atalhos <kbd>F1</kbd>
           </Button>
           <div className="toolbar-spacer" />
-          <label className="profile-switcher" title="Trocar perfil (contexto de dados)">
+          <label
+            className="profile-switcher"
+            title="Trocar perfil (contexto de dados)"
+          >
             <span className="profile-switcher-label">Perfil</span>
             <select
               aria-label="Perfil ativo"
@@ -201,7 +221,9 @@ export function AppShell({
           onClose={() => setPaletteOpen(false)}
         />
       )}
-      {shortcutsOpen && <KeyboardShortcuts onClose={() => setShortcutsOpen(false)} />}
+      {shortcutsOpen && (
+        <KeyboardShortcuts onClose={() => setShortcutsOpen(false)} />
+      )}
     </div>
   );
 }

@@ -112,7 +112,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return Err("Hash inválido.".into());
     }
     (0..s.len())
@@ -162,8 +162,8 @@ fn verify_password(connection: &Connection, password: &str) -> Result<bool, Stri
         return Ok(false);
     };
     let salt_bytes = hex_decode(&salt)?;
-    let iterations_u32 = u32::try_from(iterations)
-        .map_err(|_| "Configuração de senha inválida.".to_string())?;
+    let iterations_u32 =
+        u32::try_from(iterations).map_err(|_| "Configuração de senha inválida.".to_string())?;
     let actual = pbkdf2_sha256(password.as_bytes(), &salt_bytes, iterations_u32, HASH_LEN);
     let expected = hex_decode(&expected_hash)?;
     Ok(constant_time_eq(&actual, &expected))
@@ -406,11 +406,6 @@ impl Database {
             .map_err(storage_error)?;
         tx.execute("UPDATE profiles SET active=1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1", params![id])
             .map_err(storage_error)?;
-        tx.execute(
-            "UPDATE app_settings SET active_profile_id=?1 WHERE id=1",
-            params![id],
-        )
-        .map_err(storage_error)?;
         let profile = tx
             .query_row(
                 "SELECT id, name, kind, active, created_at, updated_at FROM profiles WHERE id=?1",

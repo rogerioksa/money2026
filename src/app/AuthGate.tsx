@@ -1,5 +1,21 @@
-import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { authLogin, authLogout, authSetup, authStatus, listProfiles, setActiveProfile, type AuthStatus, type Profile } from "../services/auth";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import {
+  authLogin,
+  authLogout,
+  authSetup,
+  authStatus,
+  listProfiles,
+  setActiveProfile,
+  type AuthStatus,
+  type Profile,
+} from "../services/auth";
 
 type ProfileCtx = {
   active: Profile | null;
@@ -48,38 +64,56 @@ export function AuthGate({ children }: { children: ReactNode }) {
         if (active) setBusy(false);
       }
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy || !status) return;
-    setBusy(true); setError("");
+    setBusy(true);
+    setError("");
     try {
       if (!status.hasPassword) {
-        if (password !== confirm) throw new Error("A confirmação da senha não confere.");
+        if (password !== confirm)
+          throw new Error("A confirmação da senha não confere.");
         await refresh(await authSetup(password));
       } else {
         await refresh(await authLogin(password));
       }
-      setPassword(""); setConfirm("");
+      setPassword("");
+      setConfirm("");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function activate(id: number) {
-    setBusy(true); setError("");
-    try { await setActiveProfile(id); await refresh(); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setError("");
+    try {
+      await setActiveProfile(id);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function logout() {
-    setBusy(true); setError("");
-    try { await refresh(await authLogout()); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    setBusy(true);
+    setError("");
+    try {
+      await refresh(await authLogout());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (busy && !status) {
@@ -106,16 +140,33 @@ export function AuthGate({ children }: { children: ReactNode }) {
               ? "Crie uma senha local para proteger seus dados neste computador. A senha fica salva apenas como hash no banco local."
               : "Digite sua senha local para acessar seus dados."}
           </p>
-          {error && <p className="form-error" role="alert">{error}</p>}
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
           <form className="storage-gate-actions" onSubmit={submit}>
             <label>
               Senha
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus minLength={4} required />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoFocus
+                minLength={4}
+                required
+              />
             </label>
             {setup && (
               <label>
                 Confirmar senha
-                <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} minLength={4} required />
+                <input
+                  type="password"
+                  value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)}
+                  minLength={4}
+                  required
+                />
               </label>
             )}
             <button className="action primary" type="submit" disabled={busy}>
@@ -129,7 +180,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   const active = profiles.find((p) => p.active) ?? null;
   return (
-    <ProfileContext.Provider value={{ active, profiles, refresh: () => refresh(), logout, activate }}>
+    <ProfileContext.Provider
+      value={{ active, profiles, refresh: () => refresh(), logout, activate }}
+    >
       <div key={active?.id ?? "no-profile"} style={{ display: "contents" }}>
         {children}
       </div>

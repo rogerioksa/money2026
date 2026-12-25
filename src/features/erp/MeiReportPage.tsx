@@ -13,7 +13,11 @@ import {
   type MeiReportData,
   type MeiTransactionRow,
 } from "../../services/mei";
-import { computeTotals, downloadPdf, generateMeiReportPdf } from "./meiReportPdf";
+import {
+  computeTotals,
+  downloadPdf,
+  generateMeiReportPdf,
+} from "./meiReportPdf";
 import { ErpPageHeader, StatusBadge } from "./ErpCommon";
 
 function activityLabelShort(activity: MeiActivity) {
@@ -181,7 +185,9 @@ export function MeiReportPage() {
       const bytes = await generateMeiReportPdf({
         cnpj,
         empreendedor: (
-          companyDraft.legalName.trim() || report.company.name || ""
+          companyDraft.legalName.trim() ||
+          report.company.name ||
+          ""
         ).trim(),
         periodo: report.periodLabel,
         localData: localDateText(companyDraft.city),
@@ -270,8 +276,8 @@ export function MeiReportPage() {
             </button>
           </form>
           <p className="field-help">
-            Estes dados ficam salvos no perfil Empresa e são usados no cabeçalho e na
-            assinatura do PDF.
+            Estes dados ficam salvos no perfil Empresa e são usados no cabeçalho
+            e na assinatura do PDF.
           </p>
         </fieldset>
 
@@ -280,7 +286,9 @@ export function MeiReportPage() {
             <legend>Prévia do relatório ({report.periodLabel})</legend>
             <div className="table-scroll">
               <table>
-                <caption className="sr-only">Valores calculados do relatório MEI</caption>
+                <caption className="sr-only">
+                  Valores calculados do relatório MEI
+                </caption>
                 <thead>
                   <tr>
                     <th>Linha</th>
@@ -290,11 +298,15 @@ export function MeiReportPage() {
                 <tbody>
                   <tr>
                     <td>I - Revenda de mercadorias sem documento fiscal</td>
-                    <td className="money">{formatMoney(report.totals.revendaSemDoc)}</td>
+                    <td className="money">
+                      {formatMoney(report.totals.revendaSemDoc)}
+                    </td>
                   </tr>
                   <tr>
                     <td>II - Revenda de mercadorias com documento fiscal</td>
-                    <td className="money">{formatMoney(report.totals.revendaComDoc)}</td>
+                    <td className="money">
+                      {formatMoney(report.totals.revendaComDoc)}
+                    </td>
                   </tr>
                   <tr>
                     <th scope="row">III - Total comércio (I + II)</th>
@@ -302,11 +314,15 @@ export function MeiReportPage() {
                   </tr>
                   <tr>
                     <td>IV - Produtos industrializados sem documento fiscal</td>
-                    <td className="money">{formatMoney(report.totals.industriaSemDoc)}</td>
+                    <td className="money">
+                      {formatMoney(report.totals.industriaSemDoc)}
+                    </td>
                   </tr>
                   <tr>
                     <td>V - Produtos industrializados com documento fiscal</td>
-                    <td className="money">{formatMoney(report.totals.industriaComDoc)}</td>
+                    <td className="money">
+                      {formatMoney(report.totals.industriaComDoc)}
+                    </td>
                   </tr>
                   <tr>
                     <th scope="row">VI - Total indústria (IV + V)</th>
@@ -314,18 +330,24 @@ export function MeiReportPage() {
                   </tr>
                   <tr>
                     <td>VII - Prestação de serviços sem documento fiscal</td>
-                    <td className="money">{formatMoney(report.totals.servicosSemDoc)}</td>
+                    <td className="money">
+                      {formatMoney(report.totals.servicosSemDoc)}
+                    </td>
                   </tr>
                   <tr>
                     <td>VIII - Prestação de serviços com documento fiscal</td>
-                    <td className="money">{formatMoney(report.totals.servicosComDoc)}</td>
+                    <td className="money">
+                      {formatMoney(report.totals.servicosComDoc)}
+                    </td>
                   </tr>
                   <tr>
                     <th scope="row">IX - Total serviços (VII + VIII)</th>
                     <td className="money">{formatMoney(totals.servicos)}</td>
                   </tr>
                   <tr>
-                    <th scope="row">X - Total geral das receitas brutas no mês</th>
+                    <th scope="row">
+                      X - Total geral das receitas brutas no mês
+                    </th>
                     <td className="money">{formatMoney(totals.total)}</td>
                   </tr>
                 </tbody>
@@ -336,9 +358,9 @@ export function MeiReportPage() {
             </p>
             {report.unclassifiedCount > 0 && (
               <p role="status">
-                {report.unclassifiedCount} receita(s) sem atividade definida: por padrão
-                entram como prestação de serviços sem documento fiscal. Classifique abaixo
-                ou na categoria para maior precisão.
+                {report.unclassifiedCount} receita(s) sem atividade definida:
+                por padrão entram como prestação de serviços sem documento
+                fiscal. Classifique abaixo ou na categoria para maior precisão.
               </p>
             )}
           </fieldset>
@@ -354,7 +376,9 @@ export function MeiReportPage() {
             ) : (
               <div className="table-scroll">
                 <table>
-                  <caption className="sr-only">Receitas do mês e classificação MEI</caption>
+                  <caption className="sr-only">
+                    Receitas do mês e classificação MEI
+                  </caption>
                   <thead>
                     <tr>
                       <th>Data</th>
@@ -397,11 +421,17 @@ export function MeiReportPage() {
                             <option value="services">Serviços</option>
                           </select>
                           {tx.activityOverride ? (
-                            <StatusBadge status="paid" label="Definida na receita" />
+                            <StatusBadge
+                              status="paid"
+                              label="Definida na receita"
+                            />
                           ) : tx.categoryActivity ? (
                             <StatusBadge status="issued" label="Da categoria" />
                           ) : (
-                            <StatusBadge status="pending" label="Padrão: serviços" />
+                            <StatusBadge
+                              status="pending"
+                              label="Padrão: serviços"
+                            />
                           )}
                         </td>
                         <td>
@@ -435,7 +465,9 @@ export function MeiReportPage() {
           ) : (
             <div className="table-scroll">
               <table>
-                <caption className="sr-only">Atividade MEI por categoria</caption>
+                <caption className="sr-only">
+                  Atividade MEI por categoria
+                </caption>
                 <thead>
                   <tr>
                     <th>Categoria</th>
@@ -468,8 +500,9 @@ export function MeiReportPage() {
             </div>
           )}
           <p className="field-help">
-            A atividade da categoria vale para todas as receitas daquela categoria. A
-            atividade definida em uma receita específica tem prioridade.
+            A atividade da categoria vale para todas as receitas daquela
+            categoria. A atividade definida em uma receita específica tem
+            prioridade.
           </p>
         </fieldset>
 
@@ -486,9 +519,9 @@ export function MeiReportPage() {
             </button>
           </div>
           <p className="field-help">
-            O PDF é gerado no modelo oficial da Receita Federal com os valores calculados
-            acima (atividades: {activityLabelShort("commerce")}, {activityLabelShort("industry")},{" "}
-            {activityLabelShort("services")}).
+            O PDF é gerado no modelo oficial da Receita Federal com os valores
+            calculados acima (atividades: {activityLabelShort("commerce")},{" "}
+            {activityLabelShort("industry")}, {activityLabelShort("services")}).
           </p>
         </fieldset>
       </div>

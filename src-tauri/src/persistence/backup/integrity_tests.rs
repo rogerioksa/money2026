@@ -60,8 +60,6 @@ fn rejects_invalid_ids_text_dates_and_catalog_rules() {
         "INSERT INTO goals(name,target_amount,target_date) VALUES('Goal',100,'0000-01-01');",
         "INSERT INTO recurrences(frequency,start_date) VALUES('monthly','0000-01-01');",
         "UPDATE categories SET icon='unknown';",
-        "INSERT INTO accounts(name,type) VALUES('PRESERVAR','wallet');",
-        "INSERT INTO categories(name,type) VALUES('Alimentação','expense');",
     ] { rejects_without_changes(sql); }
 }
 

@@ -47,18 +47,22 @@ export function ErpBusinessOnly() {
     <section className="card" aria-label="Módulo empresarial">
       <h2>Módulo empresarial</h2>
       <p className="intro">
-        Este módulo está disponível apenas no perfil Empresa. Troque o perfil na barra
-        superior.
+        Este módulo está disponível apenas no perfil Empresa. Troque o perfil na
+        barra superior.
       </p>
     </section>
   );
 }
 
-export function StatusBadge({ status, label }: { status: string; label: string }) {
+export function StatusBadge({
+  status,
+  label,
+}: {
+  status: string;
+  label: string;
+}) {
   const tone =
-    status === "paid" ||
-    status === "issued" ||
-    status === "in"
+    status === "paid" || status === "issued" || status === "in"
       ? "positive"
       : status === "cancelled"
         ? "negative"

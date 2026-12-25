@@ -69,8 +69,12 @@ function TradeForm({
   moneyInput: (value: number) => string;
   onSave: (input: TradeInput) => Promise<void>;
 }) {
-  const [partnerId, setPartnerId] = useState(item?.partnerId ? String(item.partnerId) : "");
-  const [productId, setProductId] = useState(item?.productId ? String(item.productId) : "");
+  const [partnerId, setPartnerId] = useState(
+    item?.partnerId ? String(item.partnerId) : "",
+  );
+  const [productId, setProductId] = useState(
+    item?.productId ? String(item.productId) : "",
+  );
   const [description, setDescription] = useState(item?.description ?? "");
   const [quantity, setQuantity] = useState(String(item?.quantity ?? 1));
   const [unitPrice, setUnitPrice] = useState(moneyInput(item?.unitPrice ?? 0));
@@ -81,13 +85,17 @@ function TradeForm({
 
   const eligiblePartners = useMemo(
     () =>
-      partners.filter((p) =>
-        p.active &&
-        (kind === "sale" ? p.kind !== "supplier" : p.kind !== "customer"),
+      partners.filter(
+        (p) =>
+          p.active &&
+          (kind === "sale" ? p.kind !== "supplier" : p.kind !== "customer"),
       ),
     [partners, kind],
   );
-  const eligibleProducts = useMemo(() => products.filter((p) => p.active), [products]);
+  const eligibleProducts = useMemo(
+    () => products.filter((p) => p.active),
+    [products],
+  );
 
   function onProductChange(value: string) {
     setProductId(value);
@@ -96,7 +104,9 @@ function TradeForm({
     if (!description.trim()) setDescription(product.name);
     const current = Number(unitPrice.replace(/\./g, "").replace(",", ".")) || 0;
     if (current === 0) {
-      setUnitPrice(moneyInput(kind === "sale" ? product.salePrice : product.costPrice));
+      setUnitPrice(
+        moneyInput(kind === "sale" ? product.salePrice : product.costPrice),
+      );
     }
   }
 
@@ -106,7 +116,9 @@ function TradeForm({
     try {
       const qty = Number(quantity);
       if (!Number.isInteger(qty) || qty < 1) {
-        throw new Error("Informe a quantidade como um número inteiro maior que zero.");
+        throw new Error(
+          "Informe a quantidade como um número inteiro maior que zero.",
+        );
       }
       await onSave({
         id: item?.id ?? null,
@@ -217,11 +229,15 @@ function TradeForm({
           onChange={(e) => setNotes(e.target.value)}
         />
         <p className="field-help">
-          Use {decimal} como separador decimal. O total é calculado automaticamente
-          (quantidade × valor unitário).
+          Use {decimal} como separador decimal. O total é calculado
+          automaticamente (quantidade × valor unitário).
         </p>
         <button className="action primary" type="submit">
-          {busy ? "Salvando..." : kind === "sale" ? "Salvar venda" : "Salvar compra"}
+          {busy
+            ? "Salvando..."
+            : kind === "sale"
+              ? "Salvar venda"
+              : "Salvar compra"}
         </button>
       </fieldset>
     </form>
@@ -229,8 +245,14 @@ function TradeForm({
 }
 
 export function ErpTradePageComponent({ kind }: { kind: "sale" | "purchase" }) {
-  const { formatMoney, displayDate, currencyLabel, decimal, parseMoney, moneyInput } =
-    useFormatting();
+  const {
+    formatMoney,
+    displayDate,
+    currencyLabel,
+    decimal,
+    parseMoney,
+    moneyInput,
+  } = useFormatting();
   const label = kind === "sale" ? "Venda" : "Compra";
   const plural = kind === "sale" ? "Vendas" : "Compras";
 
@@ -245,7 +267,9 @@ export function ErpTradePageComponent({ kind }: { kind: "sale" | "purchase" }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [editing, setEditing] = useState<TradeItem | null | undefined>(undefined);
+  const [editing, setEditing] = useState<TradeItem | null | undefined>(
+    undefined,
+  );
   const [deleting, setDeleting] = useState<TradeItem | null>(null);
 
   async function reload() {
@@ -292,7 +316,8 @@ export function ErpTradePageComponent({ kind }: { kind: "sale" | "purchase" }) {
   }
 
   async function handleSave(input: TradeInput) {
-    if (await mutate(() => save(input), `${label} salva.`)) setEditing(undefined);
+    if (await mutate(() => save(input), `${label} salva.`))
+      setEditing(undefined);
   }
 
   const rows = items ?? [];
@@ -330,7 +355,11 @@ export function ErpTradePageComponent({ kind }: { kind: "sale" | "purchase" }) {
         }
       />
       <div className="list-tools">
-        <button className="action" disabled={busy} onClick={() => void reload()}>
+        <button
+          className="action"
+          disabled={busy}
+          onClick={() => void reload()}
+        >
           Atualizar
         </button>
       </div>
@@ -349,9 +378,9 @@ export function ErpTradePageComponent({ kind }: { kind: "sale" | "purchase" }) {
         <>
           <div className="balance-summary">
             <span>
-              {plural} não canceladas: {formatMoney(totals.paid + totals.open)} ·{" "}
-              {kind === "sale" ? "Recebido" : "Pago"}: {formatMoney(totals.paid)} · Em
-              aberto: {formatMoney(totals.open)}
+              {plural} não canceladas: {formatMoney(totals.paid + totals.open)}{" "}
+              · {kind === "sale" ? "Recebido" : "Pago"}:{" "}
+              {formatMoney(totals.paid)} · Em aberto: {formatMoney(totals.open)}
             </span>
           </div>
           <div className="table-scroll">
@@ -381,7 +410,10 @@ export function ErpTradePageComponent({ kind }: { kind: "sale" | "purchase" }) {
                     <td className="money">{formatMoney(item.unitPrice)}</td>
                     <td className="money">{formatMoney(item.total)}</td>
                     <td>
-                      <StatusBadge status={item.status} label={statusLabel(item.status)} />
+                      <StatusBadge
+                        status={item.status}
+                        label={statusLabel(item.status)}
+                      />
                     </td>
                     <td className="row-actions">
                       <button
@@ -432,7 +464,10 @@ export function ErpTradePageComponent({ kind }: { kind: "sale" | "purchase" }) {
                           disabled={busy}
                           aria-label={`Reabrir ${item.description}`}
                           onClick={() =>
-                            void mutate(() => setStatus(item.id, "open"), `${label} reaberta.`)
+                            void mutate(
+                              () => setStatus(item.id, "open"),
+                              `${label} reaberta.`,
+                            )
                           }
                         >
                           Reabrir
@@ -468,7 +503,13 @@ export function ErpTradePageComponent({ kind }: { kind: "sale" | "purchase" }) {
       {editing !== undefined && (
         <Editor
           modal={false}
-          title={editing ? `Editar ${kind === "sale" ? "venda" : "compra"}` : kind === "sale" ? "Nova venda" : "Nova compra"}
+          title={
+            editing
+              ? `Editar ${kind === "sale" ? "venda" : "compra"}`
+              : kind === "sale"
+                ? "Nova venda"
+                : "Nova compra"
+          }
           busy={busy}
           error={error}
           onClose={() => {
@@ -501,9 +542,11 @@ export function ErpTradePageComponent({ kind }: { kind: "sale" | "purchase" }) {
             setError("");
           }}
           onConfirm={() =>
-            void mutate(() => remove(deleting.id), `${label} excluída.`).then((ok) => {
-              if (ok) setDeleting(null);
-            })
+            void mutate(() => remove(deleting.id), `${label} excluída.`).then(
+              (ok) => {
+                if (ok) setDeleting(null);
+              },
+            )
           }
         />
       )}

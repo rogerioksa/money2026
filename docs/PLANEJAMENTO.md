@@ -13,13 +13,15 @@
 - [ ] Validar posicionamento dos campos no PDF com caso real e ajustar coordenadas se necessário.
 - [x] Persistir dados do MEI (CNPJ/empreendedor/cidade) no perfil/DB (`profiles.document`, `profiles.legal_name`, `profiles.city`).
 - [x] Mapear categorias/atividades (comércio/indústria/serviços) para pré-preenchimento automático (`categories.mei_activity` + `transaction_mei.activity`).
+- [x] Importação de extratos e faturas: CSV, OFX, QIF e texto colado (extrato bancário e fatura de cartão), com parser portado do Money 2026 legado (`rust/crates/money-core/src/importer.rs`) e revisão antes de gravar.
 - [x] Módulos ERP Empresa (base ERP Aberto), local-first e escopados por `profile_id`, disponíveis somente no perfil Empresa:
   - [x] Clientes/Fornecedores (cadastro, arquivar/reativar, excluir)
-  - [x] Produtos e Estoque (cadastro, entrada/saída/ajuste, movimentações)
-  - [x] Importação de produtos via XML de NF-e (cria/atualiza produtos por cProd/nome, preços, entrada opcional no estoque e movimentação)
+  - [x] Produtos e Estoque (cadastro, entrada/saída/ajuste, movimentações; quantidades decimais com até 4 casas)
+  - [x] Importação de XML de NF-e no menu Importar: cadastra/reutiliza o fornecedor (emitente), cria/atualiza produtos por cProd/nome, entrada de estoque idempotente (sem duplicar na reimportação) e registra a NF-e
   - [x] Vendas (cadastro, status aberto/pago/cancelado, totais)
   - [x] Compras (cadastro, status aberto/pago/cancelado, totais)
-  - [x] NF-e (controle local de número/série/chave/valor/status; sem emissão automática)
+  - [x] NF-e (controle local de número/série/chave de acesso de 44 dígitos/emitente/valor/status; sem emissão automática)
   - [x] Cobranças (cadastro, vencimento, status pendente/pago/cancelado)
+  - [x] Unicidade case-insensitive por perfil no banco (contas, categorias, cartões, parceiros, produtos, SKU, chave de NF-e) e perfil ativo único em `profiles.active`
 - [ ] Integrações externas (NF-e/Asaas) somente quando configuradas explicitamente.
 - [x] Revisar codificação pt-BR de todos os textos da interface (substituições de acentos por `?` corrigidas em UI, backend e docs).

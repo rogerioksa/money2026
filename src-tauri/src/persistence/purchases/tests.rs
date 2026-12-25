@@ -186,7 +186,13 @@ fn purchases_and_invoices_are_isolated_between_profiles() {
     assert!(db.save_purchase(wrong_category).is_err());
     db.set_active_profile(1).unwrap();
     assert_eq!(db.purchases(1, 0).unwrap().items[0].input.id, Some(id));
-    assert_eq!(db.invoice_detail(invoice, "2024-03-11").unwrap().items.len(), 1);
+    assert_eq!(
+        db.invoice_detail(invoice, "2024-03-11")
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
     assert!(db.purchases(2, 0).is_err());
     assert!(db.invoices(2, "2024-03-11", 0).is_err());
     assert!(db.cancel_purchase(own_id).is_err());

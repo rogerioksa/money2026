@@ -31,9 +31,12 @@ export function computeTotals(input: MeiReportInput) {
   return { revenda, industria, servicos, total };
 }
 
-export async function generateMeiReportPdf(input: MeiReportInput): Promise<Uint8Array> {
+export async function generateMeiReportPdf(
+  input: MeiReportInput,
+): Promise<Uint8Array> {
   const res = await fetch("/templates/relatorio-mei.pdf");
-  if (!res.ok) throw new Error("Não foi possível carregar o modelo do relatório MEI.");
+  if (!res.ok)
+    throw new Error("Não foi possível carregar o modelo do relatório MEI.");
   const template = await res.arrayBuffer();
   const pdf = await PDFDocument.load(template);
   const font = await pdf.embedFont(StandardFonts.Helvetica);

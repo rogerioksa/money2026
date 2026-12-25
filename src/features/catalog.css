@@ -132,6 +132,11 @@ tbody th {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.access-key {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .row-actions {
   min-width: 170px;
 }

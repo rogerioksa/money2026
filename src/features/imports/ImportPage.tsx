@@ -23,6 +23,13 @@ import { TransactionForm } from "../transactions/TransactionForm";
 import { CsvMapping } from "./CsvMapping";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+function formatFromFilename(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".ofx") || lower.endsWith(".qfx")) return "ofx";
+  if (lower.endsWith(".qif")) return "qif";
+  if (lower.endsWith(".csv")) return "csv";
+  return "text";
+}
 type Confirmation = {
   id: string;
   rows: ImportRow[];
@@ -36,6 +43,8 @@ export function ImportPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [file, setFile] = useState<File | null>(null);
+  const [pasted, setPasted] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
   const [encoding, setEncoding] = useState("utf-8");
   const [format, setFormat] = useState("csv");
   const [accountId, setAccountId] = useState(0);
@@ -105,8 +114,16 @@ export function ImportPage() {
     setSuccess("");
     setError("");
   }
+  function clearSource() {
+    reset();
+    setFile(null);
+    setPasted("");
+    if (fileRef.current) fileRef.current.value = "";
+  }
   async function content() {
-    if (!file) throw new Error("Selecione um arquivo.");
+    if (pasted.trim()) return pasted;
+    if (!file)
+      throw new Error("Selecione um arquivo ou cole o texto do extrato.");
     return readImportFile(file, encoding);
   }
   const accountName = (id: number | null) =>
@@ -135,8 +152,9 @@ export function ImportPage() {
         </li>
       </ol>
       <p>
-        Importe CSV ou OFX localmente. Revise os lançamentos e confirme antes de
-        gravar. Até 2 MB e 2000 lançamentos por arquivo.
+        Importe CSV, OFX, QIF ou texto colado (extrato/fatura) localmente.
+        Revise os lançamentos e confirme antes de gravar. Até 2 MB e 2000
+        lançamentos por arquivo.
       </p>
       {error && !confirmation && editing === null && (
         <p role="alert" className="form-error">
@@ -177,16 +195,15 @@ export function ImportPage() {
         <label>
           Arquivo{" "}
           <input
+            ref={fileRef}
             type="file"
-            accept=".csv,.ofx"
+            accept=".csv,.ofx,.qfx,.qif,.txt"
             onChange={(e) => {
               const f = e.target.files?.[0] ?? null;
               reset();
               setFile(f);
-              if (f)
-                setFormat(
-                  f.name.toLowerCase().endsWith(".ofx") ? "ofx" : "csv",
-                );
+              setPasted("");
+              if (f) setFormat(formatFromFilename(f.name));
             }}
           />
         </label>
@@ -201,8 +218,25 @@ export function ImportPage() {
           >
             <option value="csv">CSV</option>
             <option value="ofx">OFX</option>
+            <option value="qif">QIF</option>
+            <option value="text">Texto colado (extrato/fatura)</option>
           </select>
         </label>
+        <label htmlFor="import-paste">Ou cole o texto do extrato</label>
+        <textarea
+          id="import-paste"
+          rows={6}
+          value={pasted}
+          placeholder="Ex.: 22/10/2026 Pix enviado-R$ 49,42 R$ 800,62 Caixa Economica Feder"
+          onChange={(e) => {
+            const value = e.target.value;
+            reset();
+            setPasted(value);
+            setFile(null);
+            if (fileRef.current) fileRef.current.value = "";
+            if (value.trim()) setFormat("text");
+          }}
+        />
         <label>
           Codificação{" "}
           <select
@@ -253,17 +287,32 @@ export function ImportPage() {
               )
             }
           />
-        ) : (
+        ) : format === "ofx" ? (
           <p>
             Extratos bancários OFX XML/SGML, um extrato por arquivo, com FITID.
             Transferências exigem revisão manual de origem e destino; não são
             conciliadas automaticamente.
           </p>
+        ) : format === "qif" ? (
+          <p>
+            Arquivos QIF de conta bancária (registros !Type:Bank/Cash). O mesmo
+            formato do importador legado do Money 2026, com data, valor,
+            descrição e número (N) quando presentes.
+          </p>
+        ) : (
+          <p>
+            Cole o texto do extrato bancário ou da fatura do cartão. Datas com
+            ano (DD/MM/AAAA) e datas curtas de fatura (DD/MM, ano atual) são
+            reconhecidas; cabeçalhos, saldos e totais são ignorados. Faturas de
+            cartão devem ser importadas em Compras no cartão.
+          </p>
         )}
         <button
           className="action primary"
           disabled={
-            !file || !accountId || (format === "csv" && !headers.length)
+            (!file && !pasted.trim()) ||
+            !accountId ||
+            (format === "csv" && !headers.length)
           }
           onClick={() =>
             void run(async () => {
@@ -290,7 +339,7 @@ export function ImportPage() {
       </fieldset>
       {preview && (
         <>
-          <h2>Revisão — {file?.name}</h2>
+          <h2>Revisão — {file?.name ?? "texto colado"}</h2>
           <p>
             {preview.source} · {preview.currency} · {preview.rows.length}{" "}
             registros · {selected.size} selecionados
@@ -323,7 +372,7 @@ export function ImportPage() {
             >
               Limpar seleção
             </button>
-            <button className="action" disabled={busy} onClick={reset}>
+            <button className="action" disabled={busy} onClick={clearSource}>
               Voltar ao arquivo
             </button>
           </div>
@@ -567,8 +616,7 @@ export function ImportPage() {
                   confirmation.allow,
                 );
                 setConfirmation(null);
-                setPreview(null);
-                setSelected(new Set());
+                clearSource();
                 setSuccess(
                   `${result.imported} lançamentos importados${result.repeated ? " (confirmação já processada)" : ""}. Consulte Transações para verificar os registros e saldos.`,
                 );

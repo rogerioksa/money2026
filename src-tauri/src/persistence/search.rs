@@ -8,23 +8,11 @@ pub fn normalize(value: &str) -> String {
         .chars()
         .filter_map(|c| match c {
             '\u{0300}'..='\u{036f}' => None,
-            c if matches!(
-                c,
-                '\u{00e1}' | '\u{00e0}' | '\u{00e2}' | '\u{00e3}' | '\u{00e4}'
-            ) =>
-            {
-                Some('a')
-            }
-            c if matches!(c, '\u{00e9}' | '\u{00e8}' | '\u{00ea}' | '\u{00eb}') => Some('e'),
-            c if matches!(c, '\u{00ed}' | '\u{00ec}' | '\u{00ee}' | '\u{00ef}') => Some('i'),
-            c if matches!(
-                c,
-                '\u{00f3}' | '\u{00f2}' | '\u{00f4}' | '\u{00f5}' | '\u{00f6}'
-            ) =>
-            {
-                Some('o')
-            }
-            c if matches!(c, '\u{00fa}' | '\u{00f9}' | '\u{00fb}' | '\u{00fc}') => Some('u'),
+            '\u{00e1}' | '\u{00e0}' | '\u{00e2}' | '\u{00e3}' | '\u{00e4}' => Some('a'),
+            '\u{00e9}' | '\u{00e8}' | '\u{00ea}' | '\u{00eb}' => Some('e'),
+            '\u{00ed}' | '\u{00ec}' | '\u{00ee}' | '\u{00ef}' => Some('i'),
+            '\u{00f3}' | '\u{00f2}' | '\u{00f4}' | '\u{00f5}' | '\u{00f6}' => Some('o'),
+            '\u{00fa}' | '\u{00f9}' | '\u{00fb}' | '\u{00fc}' => Some('u'),
             '\u{00e7}' => Some('c'),
             '\u{00f1}' => Some('n'),
             _ => Some(c),
@@ -92,7 +80,7 @@ impl Database {
         }
         let profile_id = self.active_profile_id()?;
         let indexed = format!("\"{}\"", query.replace('"', "\"\""));
-        let records = format!("
+        let records = "
 SELECT 'transaction' kind,t.id,t.description title,
  a.name || COALESCE(' › ' || d.name,'') || COALESCE(' › ' || c.name,'') || COALESCE(' › ' || m.name,'') || COALESCE(' › ' || t.notes,'') context,
  t.date,CAST(t.amount AS TEXT) amount,t.status state
@@ -108,7 +96,7 @@ WHERE t.profile_id=?4 AND t.id IN (
 UNION ALL SELECT 'account',id,name,type,NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM accounts WHERE profile_id=?4 AND instr(dv_search(name),?1)>0
 UNION ALL SELECT 'category',c.id,c.name,c.type || COALESCE(' › ' || p.name,''),NULL,NULL,CASE c.active WHEN 1 THEN 'active' ELSE 'archived' END FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.profile_id=?4 AND (instr(dv_search(c.name),?1)>0 OR instr(dv_search(COALESCE(p.name,'')),?1)>0)
 UNION ALL SELECT 'card',id,name,institution || COALESCE(' › ' || last_four,''),NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM credit_cards WHERE profile_id=?4 AND instr(dv_search(name || ' ' || COALESCE(institution,'') || ' ' || COALESCE(last_four,'')),?1)>0
-UNION ALL SELECT 'merchant',id,name,'Estabelecimento',NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM financial_metadata WHERE kind='merchant' AND profile_id=?4 AND instr(dv_search(name),?1)>0");
+UNION ALL SELECT 'merchant',id,name,'Estabelecimento',NULL,NULL,CASE active WHEN 1 THEN 'active' ELSE 'archived' END FROM financial_metadata WHERE kind='merchant' AND profile_id=?4 AND instr(dv_search(name),?1)>0";
         let sql = format!("SELECT * FROM ({records}) ORDER BY kind,id DESC LIMIT 21 OFFSET ?2");
         let mut statement = self.connection.prepare(&sql).map_err(|e| e.to_string())?;
         let mut items = statement

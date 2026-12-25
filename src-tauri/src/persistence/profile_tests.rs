@@ -58,8 +58,13 @@ fn personal_and_business_profiles_keep_data_isolated() {
         .find(|c| c.name == "Mercado")
         .unwrap()
         .id;
-    db.save_transaction(movement("Compra pessoal", 1_000, personal_account, personal_category))
-        .unwrap();
+    db.save_transaction(movement(
+        "Compra pessoal",
+        1_000,
+        personal_account,
+        personal_category,
+    ))
+    .unwrap();
     assert_eq!(db.list_transactions().unwrap().len(), 1);
     assert_eq!(db.balances().unwrap()[0].cents, "9000");
 
@@ -105,14 +110,24 @@ fn personal_and_business_profiles_keep_data_isolated() {
         .find(|c| c.name == "Fornecedor")
         .unwrap()
         .id;
-    db.save_transaction(movement("Compra empresa", 5_000, business_account, business_category))
-        .unwrap();
+    db.save_transaction(movement(
+        "Compra empresa",
+        5_000,
+        business_account,
+        business_category,
+    ))
+    .unwrap();
     assert_eq!(db.balances().unwrap()[0].cents, "45000");
 
     // Cross-profile edits must not affect the other profile.
     assert!(db.remove_transaction(personal_account).is_err());
     assert!(db
-        .save_transaction(movement("Invasão", 100, personal_account, personal_category))
+        .save_transaction(movement(
+            "Invasão",
+            100,
+            personal_account,
+            personal_category
+        ))
         .is_err());
 
     db.set_active_profile(profiles[0].id).unwrap();
@@ -124,6 +139,9 @@ fn personal_and_business_profiles_keep_data_isolated() {
         .unwrap()
         .iter()
         .any(|c| c.name == "Mercado"));
-    assert_eq!(db.list_transactions().unwrap()[0].description, "Compra pessoal");
+    assert_eq!(
+        db.list_transactions().unwrap()[0].description,
+        "Compra pessoal"
+    );
     assert_eq!(db.balances().unwrap()[0].cents, "9000");
 }

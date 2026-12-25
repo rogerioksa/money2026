@@ -16,7 +16,11 @@ const personal = {
 
 function ProfileLabel() {
   const { active, profiles } = useProfile();
-  return <p>Perfil ativo: {active?.name ?? "nenhum"} ({profiles.length})</p>;
+  return (
+    <p>
+      Perfil ativo: {active?.name ?? "nenhum"} ({profiles.length})
+    </p>
+  );
 }
 
 afterEach(cleanup);
@@ -27,8 +31,16 @@ beforeEach(() => {
 
 it("configura a senha local no primeiro acesso e libera o aplicativo", async () => {
   vi.mocked(invoke)
-    .mockResolvedValueOnce({ hasPassword: false, authenticated: false, activeProfileId: 1 })
-    .mockResolvedValueOnce({ hasPassword: true, authenticated: true, activeProfileId: 1 })
+    .mockResolvedValueOnce({
+      hasPassword: false,
+      authenticated: false,
+      activeProfileId: 1,
+    })
+    .mockResolvedValueOnce({
+      hasPassword: true,
+      authenticated: true,
+      activeProfileId: 1,
+    })
     .mockResolvedValueOnce([personal]);
 
   render(
@@ -37,7 +49,9 @@ it("configura a senha local no primeiro acesso e libera o aplicativo", async () 
     </AuthGate>,
   );
   await screen.findByText("Defina uma senha");
-  fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "senha123" } });
+  fireEvent.change(screen.getByLabelText("Senha"), {
+    target: { value: "senha123" },
+  });
   fireEvent.change(screen.getByLabelText("Confirmar senha"), {
     target: { value: "senha123" },
   });
@@ -50,9 +64,17 @@ it("configura a senha local no primeiro acesso e libera o aplicativo", async () 
 
 it("exige login quando ha senha e exibe erro de senha incorreta", async () => {
   vi.mocked(invoke)
-    .mockResolvedValueOnce({ hasPassword: true, authenticated: false, activeProfileId: 1 })
+    .mockResolvedValueOnce({
+      hasPassword: true,
+      authenticated: false,
+      activeProfileId: 1,
+    })
     .mockRejectedValueOnce("Senha inválida.")
-    .mockResolvedValueOnce({ hasPassword: true, authenticated: true, activeProfileId: 1 })
+    .mockResolvedValueOnce({
+      hasPassword: true,
+      authenticated: true,
+      activeProfileId: 1,
+    })
     .mockResolvedValueOnce([personal]);
 
   render(
@@ -61,11 +83,15 @@ it("exige login quando ha senha e exibe erro de senha incorreta", async () => {
     </AuthGate>,
   );
   await screen.findByText("Entrar no Money26");
-  fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "errada" } });
+  fireEvent.change(screen.getByLabelText("Senha"), {
+    target: { value: "errada" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
   await screen.findByText("Senha inválida.");
 
-  fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "correta" } });
+  fireEvent.change(screen.getByLabelText("Senha"), {
+    target: { value: "correta" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Entrar" }));
   await screen.findByText("Perfil ativo: Pessoal (1)");
   expect(invoke).toHaveBeenCalledWith("auth_login", { password: "correta" });

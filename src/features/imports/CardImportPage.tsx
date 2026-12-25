@@ -17,6 +17,13 @@ import {
 import { PurchaseForm } from "../cards/PurchaseForm";
 import { CsvMapping, defaultCsvOptions } from "./CsvMapping";
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+function formatFromFilename(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".ofx") || lower.endsWith(".qfx")) return "ofx";
+  if (lower.endsWith(".qif")) return "qif";
+  if (lower.endsWith(".csv")) return "csv";
+  return "text";
+}
 type Confirmation = {
   id: string;
   rows: CardImportRow[];
@@ -34,8 +41,10 @@ export function CardImportPage() {
     [attempt, setAttempt] = useState(0);
   const [cardId, setCardId] = useState(0),
     [file, setFile] = useState<File | null>(null),
+    [pasted, setPasted] = useState(""),
     [format, setFormat] = useState("csv"),
     [encoding, setEncoding] = useState("utf-8");
+  const fileRef = useRef<HTMLInputElement>(null);
   const [options, setOptions] = useState(defaultCsvOptions),
     [headers, setHeaders] = useState<string[]>([]);
   const [preview, setPreview] = useState<CardImportPreview | null>(null),
@@ -94,8 +103,16 @@ export function CardImportPage() {
     setError("");
     setSuccess("");
   }
+  function clearSource() {
+    reset();
+    setFile(null);
+    setPasted("");
+    if (fileRef.current) fileRef.current.value = "";
+  }
   async function content() {
-    if (!file) throw new Error("Selecione um arquivo.");
+    if (pasted.trim()) return pasted;
+    if (!file)
+      throw new Error("Selecione um arquivo ou cole o texto da fatura.");
     return readImportFile(file, encoding);
   }
   return (
@@ -135,16 +152,15 @@ export function CardImportPage() {
         <label>
           Arquivo{" "}
           <input
+            ref={fileRef}
             type="file"
-            accept=".csv,.ofx"
+            accept=".csv,.ofx,.qfx,.qif,.txt"
             onChange={(e) => {
               reset();
               const f = e.target.files?.[0] ?? null;
               setFile(f);
-              if (f)
-                setFormat(
-                  f.name.toLowerCase().endsWith(".ofx") ? "ofx" : "csv",
-                );
+              setPasted("");
+              if (f) setFormat(formatFromFilename(f.name));
             }}
           />
         </label>
@@ -159,8 +175,25 @@ export function CardImportPage() {
           >
             <option value="csv">CSV</option>
             <option value="ofx">OFX</option>
+            <option value="qif">QIF</option>
+            <option value="text">Texto colado (fatura)</option>
           </select>
         </label>
+        <label htmlFor="card-import-paste">Ou cole o texto da fatura</label>
+        <textarea
+          id="card-import-paste"
+          rows={6}
+          value={pasted}
+          placeholder="Cole aqui as linhas da fatura, ex.: 20/12 AUTO PECAS 02/02 161,43"
+          onChange={(e) => {
+            const value = e.target.value;
+            reset();
+            setPasted(value);
+            setFile(null);
+            if (fileRef.current) fileRef.current.value = "";
+            if (value.trim()) setFormat("text");
+          }}
+        />
         <label>
           Codificação{" "}
           <select
@@ -208,16 +241,33 @@ export function CardImportPage() {
               )
             }
           />
-        ) : (
+        ) : format === "ofx" ? (
           <p>
             OFX não informa de forma confiável o parcelamento e a data original.
             Cada compra exige revisão; FITIDs já importados continuam bloqueados
             após cancelamento.
           </p>
+        ) : format === "qif" ? (
+          <p>
+            Arquivos QIF de cartão/fatura (!Type:CCard). Cada compra exige
+            revisão e confirmação do valor integral e das parcelas.
+          </p>
+        ) : (
+          <p>
+            Cole o texto da fatura. Linhas com parcela NN/NN são lidas como
+            compra parcelada em NN vezes (valor integral = valor da parcela ×
+            NN); sem marcador, a compra é à vista. Pagamentos e créditos
+            aparecem como linhas não importáveis. Confira e confirme cada
+            compra.
+          </p>
         )}
         <button
           className="action primary"
-          disabled={!file || !cardId || (format === "csv" && !headers.length)}
+          disabled={
+            (!file && !pasted.trim()) ||
+            !cardId ||
+            (format === "csv" && !headers.length)
+          }
           onClick={() =>
             void run(async () => {
               setSuccess("");
@@ -239,7 +289,7 @@ export function CardImportPage() {
       </fieldset>
       {preview && (
         <>
-          <h2>Revisão de compras — {file?.name}</h2>
+          <h2>Revisão de compras — {file?.name ?? "texto colado"}</h2>
           <p>
             {preview.source} · {preview.currency} · {selected.size} selecionadas
           </p>
@@ -264,7 +314,7 @@ export function CardImportPage() {
             >
               Selecionar válidas sem duplicatas
             </button>
-            <button className="action" disabled={busy} onClick={reset}>
+            <button className="action" disabled={busy} onClick={clearSource}>
               Voltar ao arquivo
             </button>
           </div>
@@ -531,8 +581,7 @@ export function CardImportPage() {
                   confirmation.allow,
                 );
                 setConfirmation(null);
-                setPreview(null);
-                setSelected(new Set());
+                clearSource();
                 setSuccess(
                   `${result.imported} compras importadas${result.repeated ? " (confirmação já processada)" : ""}. Consulte Cartões para conferir compras e faturas.`,
                 );

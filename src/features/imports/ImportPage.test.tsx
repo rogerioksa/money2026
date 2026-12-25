@@ -192,6 +192,39 @@ it("edits only the preview and revalidates rows before allowing selection", asyn
   ).toBe(false);
   expect(imports.commitImport).not.toHaveBeenCalled();
 });
+it("importa texto colado e arquivo QIF pela base do importador legado", async () => {
+  render(<ImportPage />);
+  await screen.findByText("Banco");
+  const pasted = "22/10/2026 Pix enviado-R$ 49,42 R$ 800,62";
+  fireEvent.change(screen.getByLabelText("Ou cole o texto do extrato"), {
+    target: { value: pasted },
+  });
+  expect((screen.getByLabelText("Formato") as HTMLSelectElement).value).toBe(
+    "text",
+  );
+  fireEvent.click(screen.getByText("Pré-visualizar"));
+  await waitFor(() =>
+    expect(imports.prepareImport).toHaveBeenCalledWith(pasted, "text", null, 1),
+  );
+  await screen.findByRole("table");
+  vi.mocked(imports.prepareImport).mockClear();
+  fireEvent.click(screen.getByText("Voltar ao arquivo"));
+  fireEvent.change(screen.getByLabelText("Arquivo"), {
+    target: { files: [new File(["!Type:Bank"], "extrato.qif")] },
+  });
+  expect((screen.getByLabelText("Formato") as HTMLSelectElement).value).toBe(
+    "qif",
+  );
+  fireEvent.click(screen.getByText("Pré-visualizar"));
+  await waitFor(() =>
+    expect(imports.prepareImport).toHaveBeenCalledWith(
+      "arquivo",
+      "qif",
+      null,
+      1,
+    ),
+  );
+});
 it("paginates all records and renders descriptions as literal text", async () => {
   const rows = Array.from({ length: 51 }, (_, i) => row(i + 2));
   rows[0].row.movement.description = "<script>alert(1)</script>";

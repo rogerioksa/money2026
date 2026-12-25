@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { CardImportPage } from "./CardImportPage";
 import * as service from "../../services/imports";
 import { listCards } from "../../services/cards";
@@ -141,6 +147,27 @@ it("bloqueia compra ambígua e exige revisão e reconhecimento de duplicatas, ma
   fireEvent.click(screen.getByText("Tentar confirmação novamente"));
   await screen.findByText(/1 compras importadas/);
   expect(vi.mocked(service.commitCardImport).mock.calls[1]).toEqual(args);
+});
+it("importa texto colado da fatura com o interpretador legado", async () => {
+  render(<CardImportPage />);
+  await screen.findByText("Cartão teste");
+  const pasted =
+    "20/12/2026 AUTO PECAS M E V LTDA 02/02 161,43\n10/01/2026 MINI MERCADO 41,43";
+  fireEvent.change(screen.getByLabelText("Ou cole o texto da fatura"), {
+    target: { value: pasted },
+  });
+  expect((screen.getByLabelText("Formato") as HTMLSelectElement).value).toBe(
+    "text",
+  );
+  fireEvent.click(screen.getByText("Pré-visualizar compras"));
+  await waitFor(() =>
+    expect(service.prepareCardImport).toHaveBeenCalledWith(
+      pasted,
+      "text",
+      null,
+      1,
+    ),
+  );
 });
 it("permite repetir carga de referências sem inventar cartões", async () => {
   vi.mocked(listCards).mockRejectedValueOnce(new Error("Banco ocupado"));

@@ -1,9 +1,11 @@
 use super::{
-    imports::ImportResult,
+    imports::{local_year, ImportResult},
     purchases::{validate_import_purchase, write_purchase_in, PurchaseInput},
     Database,
 };
-use crate::domain::import::{parse_csv, parse_ofx, CsvOptions, MAX_ROWS};
+use crate::domain::import::{
+    parse_csv, parse_ofx, parse_pasted_text_with_year, parse_qif, CsvOptions, MAX_ROWS,
+};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -54,7 +56,11 @@ impl Database {
         let file = match format.as_str() {
             "csv" => parse_csv(&content, &options.ok_or("Configure as colunas do CSV.")?)?,
             "ofx" => parse_ofx(&content)?,
-            _ => return Err("Use CSV ou OFX.".into()),
+            "qif" => parse_qif(&content)?,
+            "text" | "txt" | "pasted" => {
+                parse_pasted_text_with_year(&content, local_year(&self.connection)?)?
+            }
+            _ => return Err("Use CSV, OFX, QIF ou texto colado.".into()),
         };
         let currency = self.settings()?.currency;
         if file.currency.as_ref().is_some_and(|c| c != &currency) {
@@ -67,22 +73,38 @@ impl Database {
         {
             return Err("Compras neste fluxo usam cartão de crédito. Remova o mapeamento de método e confira a origem.".into());
         }
+        let pasted_text_format = matches!(format.as_str(), "text" | "txt" | "pasted");
         let rows = file
             .rows
             .into_iter()
-            .map(|r| {
+            .map(|r| -> Result<CardImportRow, String> {
                 let get = |key: &str| r.metadata.get(key).filter(|v| !v.is_empty()).cloned();
-                CardImportRow {
+                let installments = get("installments")
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .unwrap_or(0);
+                // Texto de fatura informa o valor da parcela e o marcador NN/NN;
+                // o valor integral da compra é o valor da parcela vezes o total.
+                let amount = if pasted_text_format && installments > 1 && r.kind == "expense" {
+                    let total = r
+                        .amount
+                        .checked_mul(installments)
+                        .ok_or("Valor integral da compra excede o limite.")?;
+                    if total > crate::domain::MAX_CENTS {
+                        return Err("Valor integral da compra excede o limite permitido.".into());
+                    }
+                    total
+                } else {
+                    r.amount
+                };
+                Ok(CardImportRow {
                     line: r.line,
                     purchase: PurchaseInput {
                         id: None,
                         card_id,
                         description: r.description,
                         date: r.date,
-                        amount: r.amount,
-                        installment_count: get("installments")
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(0),
+                        amount,
+                        installment_count: installments,
                         category_id: None,
                         merchant: get("merchant"),
                         intermediary: get("intermediary"),
@@ -99,9 +121,9 @@ impl Database {
                     first_invoice: get("invoice"),
                     confirmed_purchase: false,
                     source_kind: r.kind,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(CardImportPreview {
             rows: self.review_card_import(rows, currency.clone())?,
             currency,

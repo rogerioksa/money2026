@@ -3,7 +3,9 @@ use super::{
     transactions::Movement,
     Database,
 };
-use crate::domain::import::{parse_csv, parse_ofx, CsvOptions, MAX_ROWS};
+use crate::domain::import::{
+    parse_csv, parse_ofx, parse_pasted_text_with_year, parse_qif, CsvOptions, MAX_ROWS,
+};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -39,6 +41,16 @@ pub struct ImportResult {
     pub repeated: bool,
 }
 
+pub(super) fn local_year(connection: &rusqlite::Connection) -> Result<i32, String> {
+    connection
+        .query_row(
+            "SELECT CAST(strftime('%Y','now','localtime') AS INTEGER)",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())
+}
+
 fn fingerprint(m: &Movement) -> (i64, String, i64, String, String, Option<i64>) {
     (
         m.account_id,
@@ -64,10 +76,14 @@ impl Database {
         let file = match format.as_str() {
             "csv" => parse_csv(&content, &options.ok_or("Configure as colunas do CSV.")?)?,
             "ofx" => parse_ofx(&content)?,
-            _ => return Err("Use CSV ou OFX.".into()),
+            "qif" => parse_qif(&content)?,
+            "text" | "txt" | "pasted" => {
+                parse_pasted_text_with_year(&content, local_year(&self.connection)?)?
+            }
+            _ => return Err("Use CSV, OFX, QIF ou texto colado.".into()),
         };
         if file.card_statement {
-            return Err("OFX de cartão deve ser revisado em Compras no cartão; não gera despesas bancárias automaticamente.".into());
+            return Err("OFX de cartão (ou fatura de cartão) deve ser revisado em Compras no cartão; não gera despesas bancárias automaticamente.".into());
         }
         if file.rows.iter().any(|r| {
             ["card", "invoice", "installments"]
@@ -192,10 +208,9 @@ impl Database {
             let already_imported = if let Some(id) = &row.external_id {
                 !ids.insert((row.source_account_id, id.clone()))
                     || external
-                        .query_row(
-                            params![profile_id, row.source_account_id, id],
-                            |r| r.get::<_, bool>(0),
-                        )
+                        .query_row(params![profile_id, row.source_account_id, id], |r| {
+                            r.get::<_, bool>(0)
+                        })
                         .map_err(|e| e.to_string())?
             } else {
                 false
@@ -363,7 +378,10 @@ mod profile_scope_tests {
 
         // Mesma descrição/valor/data e mesmo FITID do outro perfil não são duplicatas aqui.
         let reviewed = db
-            .review_import(vec![row(business_account, "Compra Pessoal", "FITID-P1")], "BRL".into())
+            .review_import(
+                vec![row(business_account, "Compra Pessoal", "FITID-P1")],
+                "BRL".into(),
+            )
             .unwrap();
         assert_eq!(reviewed.len(), 1);
         assert!(reviewed[0].error.is_none());
@@ -405,7 +423,9 @@ mod profile_scope_tests {
 
         db.set_active_profile(personal_profile).unwrap();
         assert_eq!(db.list_transactions().unwrap().len(), 1);
-        assert_eq!(db.list_transactions().unwrap()[0].account_id, personal_account);
+        assert_eq!(
+            db.list_transactions().unwrap()[0].account_id,
+            personal_account
+        );
     }
 }
-

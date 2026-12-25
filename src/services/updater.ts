@@ -9,21 +9,36 @@ export type UpdateState =
   | { status: "error"; message: string };
 
 export async function checkForUpdate(): Promise<UpdateState> {
-  if (!isTauri()) return { status: "error", message: "Atualização disponível apenas no app desktop." };
+  if (!isTauri())
+    return {
+      status: "error",
+      message: "Atualização disponível apenas no app desktop.",
+    };
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
     if (!update) return { status: "up-to-date" };
-    return { status: "available", version: update.version, body: update.body ?? null };
+    return {
+      status: "available",
+      version: update.version,
+      body: update.body ?? null,
+    };
   } catch (e) {
-    return { status: "error", message: String(e instanceof Error ? e.message : e) };
+    return {
+      status: "error",
+      message: String(e instanceof Error ? e.message : e),
+    };
   }
 }
 
 export async function installUpdate(
   onProgress?: (downloaded: number, total: number | null) => void,
 ): Promise<UpdateState> {
-  if (!isTauri()) return { status: "error", message: "Atualização disponível apenas no app desktop." };
+  if (!isTauri())
+    return {
+      status: "error",
+      message: "Atualização disponível apenas no app desktop.",
+    };
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const { relaunch } = await import("@tauri-apps/plugin-process");
@@ -45,6 +60,9 @@ export async function installUpdate(
     await relaunch();
     return { status: "installing", version: update.version };
   } catch (e) {
-    return { status: "error", message: String(e instanceof Error ? e.message : e) };
+    return {
+      status: "error",
+      message: String(e instanceof Error ? e.message : e),
+    };
   }
 }

@@ -30,6 +30,32 @@ fn row() -> CardImportRow {
     }
 }
 #[test]
+fn card_invoice_pasted_text_prepares_purchases_with_installments() {
+    let (_dir, db) = setup();
+    let text = "Fatura\nCompra Data Descrição Parcela R$ US$\n\
+        20/12/2026 AUTO PECAS M E V LTDA 02/02 161,43\n\
+        10/01/2026 MINI MERCADO UETI LTDA 41,43\n";
+    let preview = db
+        .prepare_card_import(text.into(), "text".into(), None, 1)
+        .unwrap();
+    assert_eq!(preview.rows.len(), 2);
+    let first = &preview.rows[0];
+    assert_eq!(
+        first.row.purchase.description,
+        "AUTO PECAS M E V LTDA 02/02"
+    );
+    assert_eq!(first.row.purchase.amount, 32_286);
+    assert_eq!(first.row.purchase.installment_count, 2);
+    assert_eq!(first.row.purchase.date, "2026-12-20");
+    assert_eq!(first.row.source_kind, "expense");
+    assert!(first.error.as_deref().unwrap().contains("Confirme"));
+    let second = &preview.rows[1];
+    assert_eq!(second.row.purchase.amount, 4_143);
+    assert_eq!(second.row.purchase.installment_count, 1);
+    assert!(db.purchases(1, 0).unwrap().items.is_empty());
+}
+
+#[test]
 fn card_import_is_atomic_exact_readonly_and_idempotent_even_after_cancellation() {
     let (_dir, mut db) = setup();
     assert!(db.review_card_import(vec![row()], "BRL".into()).unwrap()[0]
@@ -204,13 +230,16 @@ fn card_imports_are_isolated_between_profiles() {
         })
         .unwrap();
     db.set_active_profile(business.id).unwrap();
-    assert!(db
-        .review_card_import(vec![row()], "BRL".into())
-        .unwrap()[0]
+    assert!(db.review_card_import(vec![row()], "BRL".into()).unwrap()[0]
         .error
         .is_some());
     assert!(db
-        .commit_card_import("card-profile-2-001".into(), vec![row()], "BRL".into(), false)
+        .commit_card_import(
+            "card-profile-2-001".into(),
+            vec![row()],
+            "BRL".into(),
+            false
+        )
         .is_err());
     db.connection
         .execute_batch("INSERT INTO credit_cards(id,name,institution,credit_limit,closing_day,due_day,profile_id) VALUES(2,'Cartão Empresa','Banco',100000,20,28,2);")
@@ -219,7 +248,9 @@ fn card_imports_are_isolated_between_profiles() {
     own.purchase.card_id = 2;
     own.purchase.merchant = Some("Loja Empresa".into());
     own.source_card = Some("Cartão Empresa".into());
-    let reviewed = db.review_card_import(vec![own.clone()], "BRL".into()).unwrap();
+    let reviewed = db
+        .review_card_import(vec![own.clone()], "BRL".into())
+        .unwrap();
     assert!(reviewed[0].error.is_none());
     assert!(!reviewed[0].already_imported);
     assert!(!reviewed[0].duplicate);
@@ -233,21 +264,16 @@ fn card_imports_are_isolated_between_profiles() {
         )
         .is_err());
     assert_eq!(
-        db.commit_card_import(
-            "card-profile-2-001".into(),
-            vec![own],
-            "BRL".into(),
-            false
-        )
-        .unwrap()
-        .imported,
+        db.commit_card_import("card-profile-2-001".into(), vec![own], "BRL".into(), false)
+            .unwrap()
+            .imported,
         1
     );
     assert_eq!(db.purchases(2, 0).unwrap().total, 1);
     db.set_active_profile(1).unwrap();
     assert_eq!(db.purchases(1, 0).unwrap().total, 1);
     assert!(db.purchases(2, 0).is_err());
-    assert_eq!(
+    assert!(
         db.commit_card_import(
             "card-profile-1-001".into(),
             vec![row()],
@@ -255,7 +281,6 @@ fn card_imports_are_isolated_between_profiles() {
             false
         )
         .unwrap()
-        .repeated,
-        true
+        .repeated
     );
 }

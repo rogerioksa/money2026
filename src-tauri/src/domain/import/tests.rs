@@ -102,3 +102,100 @@ fn limits_and_invalid_rows_are_not_silently_dropped() {
     assert_eq!(p.rows[0].description, "=formula");
 }
 use crate::domain::MAX_CENTS;
+
+const QIF_SAMPLE: &str = "!Type:Bank\nD12/31'99\nT-50.00\nPMERCADO XYZ\nMMeat\nN123\n^\nD01/15/2000\nT1500.00\nPAYMENT\nLSalary\n^\n";
+const PASTE_SAMPLE: &str = "Data Descrição Valor Saldo\nQuinta, 22 de outubro de 2026\n22/10/2026 Pix enviado-R$ 49,42 R$ 800,62 Caixa Economica Feder\n20/10/2026 Pix recebido R$ 1.165,60 R$ 1.222,27 Saulo P. Lima - Me\n";
+
+#[test]
+fn parses_qif_like_legacy_importer() {
+    let p = parse_qif(QIF_SAMPLE).unwrap();
+    assert_eq!(p.rows.len(), 2);
+    assert!(!p.card_statement);
+    assert_eq!(p.rows[0].date, "1999-12-31");
+    assert_eq!(p.rows[0].amount, 5_000);
+    assert_eq!(p.rows[0].kind, "expense");
+    assert_eq!(p.rows[0].description, "MERCADO XYZ MEAT");
+    assert_eq!(p.rows[0].external_id.as_deref(), Some("123"));
+    assert_eq!(p.rows[1].amount, 150_000);
+    assert_eq!(p.rows[1].kind, "income");
+    assert_eq!(p.rows[1].notes.as_deref(), Some("SALARY"));
+
+    let iso = parse_qif("!Type:Bank\nD2026-03-15\nT-10.00\nPTest\n^\n").unwrap();
+    assert_eq!(iso.rows[0].date, "2026-03-15");
+    assert_eq!(iso.rows[0].amount, 1_000);
+    assert!(
+        parse_qif("!Type:CCard\nD03/15/2026\nT-10.00\nPLoja\n^\n")
+            .unwrap()
+            .card_statement
+    );
+}
+
+#[test]
+fn parses_pasted_bank_text() {
+    let p = parse_pasted_text_with_year(PASTE_SAMPLE, 2026).unwrap();
+    assert_eq!(p.rows.len(), 2);
+    assert!(!p.card_statement);
+    assert_eq!(p.rows[0].date, "2026-10-22");
+    assert_eq!(p.rows[0].amount, 4_942);
+    assert_eq!(p.rows[0].kind, "expense");
+    assert_eq!(p.rows[0].description, "PIX ENVIADO CAIXA ECONOMICA FEDER");
+    assert_eq!(p.rows[1].amount, 116_560);
+    assert_eq!(p.rows[1].kind, "income");
+    assert_eq!(p.rows[1].description, "PIX RECEBIDO SAULO P. LIMA - ME");
+    assert!(parse_pasted_text_with_year("isso não é um extrato", 2026).is_err());
+}
+
+#[test]
+fn parses_card_invoice_pasted_variants_like_legacy_importer() {
+    let santander = "Pagamento e Demais Créditos\n\
+        Compra Data Descrição Parcela R$ US$\n\
+        10/01 PAGAMENTO DE FATURA-INTERNET -1.305,12\n\
+        Parcelamentos\n\
+        Compra Data Descrição Parcela R$ US$\n\
+        20/12 AUTO PECAS M E V LTDA 02/02 161,43\n\
+        24/01 MP *JULIACARSUPERT 01/02 140,00\n\
+        Despesas\n\
+        Compra Data Descrição Parcela R$ US$\n\
+        08/01 55 587.71 MICHELLE APA 26,00\n\
+        10/01 MINI MERCADO UETI LTDA 41,43\n\
+        20/01 55 587.71 MICHELLE APA 50,00\n\
+        31/01 SUPERGASBRAS MACIEL 224,00\n\
+        VALOR TOTAL 911,10 0,00\n";
+    let txns = parse_pasted_text_with_year(santander, 2026).unwrap();
+    assert!(txns.card_statement);
+    assert_eq!(txns.rows.len(), 7);
+    assert_eq!(txns.rows[0].date, "2026-01-10");
+    assert_eq!(txns.rows[0].amount, 130_512);
+    assert_eq!(txns.rows[0].kind, "income");
+    assert_eq!(txns.rows[1].description, "AUTO PECAS M E V LTDA 02/02");
+    assert_eq!(txns.rows[1].amount, 16_143);
+    assert_eq!(txns.rows[1].kind, "expense");
+    assert_eq!(txns.rows[1].metadata["installments"], "2");
+    assert_eq!(txns.rows[2].amount, 14_000);
+    assert_eq!(txns.rows[2].metadata["installments"], "2");
+    assert_eq!(txns.rows[3].amount, 2_600);
+    assert_eq!(txns.rows[3].metadata["installments"], "1");
+    assert_eq!(txns.rows[6].date, "2026-01-31");
+
+    let itau = "DATA ESTABELECIMENTO VALOR EM R$\n\
+        11/01 GRAN CENTRO UN 01/04 134,84\n\
+        educacao CURITIBA\n\
+        Lançamentos no cartão 134,84\n\
+        Total dos lançamentos atuais 134,84\n\
+        Compras parceladas - próximas faturas\n\
+        DATA ESTABELECIMENTO VALOR EM R$\n\
+        11/01 GRAN CENTRO UN 02/04 134,83\n\
+        Próxima fatura 134,83\n\
+        Demais faturas 269,66\n\
+        Total para próximas faturas 404,49\n";
+    let txns = parse_pasted_text_with_year(itau, 2026).unwrap();
+    assert_eq!(txns.rows.len(), 2);
+    assert_eq!(
+        txns.rows[0].description,
+        "GRAN CENTRO UN 01/04 EDUCACAO CURITIBA"
+    );
+    assert_eq!(txns.rows[0].amount, 13_484);
+    assert_eq!(txns.rows[0].metadata["installments"], "4");
+    assert_eq!(txns.rows[1].amount, 13_483);
+    assert_eq!(txns.rows[1].metadata["installments"], "4");
+}

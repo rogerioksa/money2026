@@ -203,10 +203,7 @@ pub(super) fn validate_import_purchase(
     {
         return Err("Modalidade inválida. Escolha Presencial ou Online na revisão.".into());
     }
-    for (kind, value) in [
-        ("merchant", &p.merchant),
-        ("intermediary", &p.intermediary),
-    ] {
+    for (kind, value) in [("merchant", &p.merchant), ("intermediary", &p.intermediary)] {
         if let Some(value) = value.as_ref().filter(|v| !v.trim().is_empty()) {
             let label = metadata::name(value)?;
             let archived: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM financial_metadata WHERE kind=?1 AND name_key=?2 AND active=0 AND profile_id=?3)", params![kind, label.to_lowercase(), profile_id], |r| r.get(0)).map_err(err)?;
@@ -295,8 +292,11 @@ pub(super) fn write_purchase_in(
     let id = if let Some(id) = p.id {
         // Only unpaid installments exist in this stage. Future payments must
         // add an explicit edit policy before modifying these obligations.
-        tx.execute("DELETE FROM card_installments WHERE purchase_id=?1 AND profile_id=?2", params![id, profile_id])
-            .map_err(err)?;
+        tx.execute(
+            "DELETE FROM card_installments WHERE purchase_id=?1 AND profile_id=?2",
+            params![id, profile_id],
+        )
+        .map_err(err)?;
         tx.execute("UPDATE card_purchases SET card_id=?1,description=?2,date=?3,amount=?4,installment_count=?5,category_id=?6,merchant_id=?7,intermediary_id=?8,channel=?9,notes=?10,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?11 AND profile_id=?12",params![p.card_id,p.description,p.date,p.amount,p.installment_count,p.category_id,merchant,intermediary,p.channel,p.notes,id,profile_id]).map_err(err)?;
         id
     } else {
@@ -412,7 +412,9 @@ impl Database {
         let page = page.min((total - 1).max(0) / 24);
         let mut q=snapshot.prepare("SELECT id FROM card_invoices WHERE card_id=?1 AND profile_id=?2 ORDER BY month DESC LIMIT 24 OFFSET ?3").map_err(err)?;
         let ids = q
-            .query_map(params![card_id, profile_id, page * 24], |r| r.get::<_, i64>(0))
+            .query_map(params![card_id, profile_id, page * 24], |r| {
+                r.get::<_, i64>(0)
+            })
             .map_err(err)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(err)?;
@@ -429,9 +431,12 @@ impl Database {
             .query_map(params![card_id, profile_id], |r| r.get::<_, i64>(0))
             .map_err(err)?
         {
-            committed +=
-                super::invoice_events::totals_for_profile(&snapshot, amount.map_err(err)?, profile_id)?
-                    .remaining();
+            committed += super::invoice_events::totals_for_profile(
+                &snapshot,
+                amount.map_err(err)?,
+                profile_id,
+            )?
+            .remaining();
         }
         drop(q);
         snapshot.commit().map_err(err)?;
