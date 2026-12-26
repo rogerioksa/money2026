@@ -26,6 +26,14 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0022_nfe_partner.sql"),
 ];
 
+// Bancos criados em checkouts com CRLF gravam `schema_migrations.source` com
+// finais de linha Windows, enquanto o código embutido usa LF após normalização
+// do Git. A comparação de histórico ignora apenas essa diferença de quebra de
+// linha; qualquer alteração real de SQL continua sendo rejeitada.
+fn normalize_line_endings(source: &str) -> String {
+    source.replace("\r\n", "\n")
+}
+
 pub(super) fn migrate(
     connection: &mut Connection,
     migrations: &[&str],
@@ -48,9 +56,10 @@ pub(super) fn migrate(
         rows.collect::<Result<Vec<_>, _>>()?
     };
     for (index, (version, source)) in applied.iter().enumerate() {
-        if *version != i64::try_from(index + 1)?
-            || migrations.get(index).copied() != Some(source.as_str())
-        {
+        let matches = migrations.get(index).is_some_and(|expected| {
+            normalize_line_endings(expected) == normalize_line_endings(source)
+        });
+        if *version != i64::try_from(index + 1)? || !matches {
             return Err("Histórico de migrações incompatível. Use a versão correta da aplicação; não edite migrações já aplicadas.".into());
         }
     }
@@ -164,6 +173,33 @@ mod tests {
         assert_eq!(probe, 0);
         // Reaplicar o conjunto oficial não deve duplicar nem falhar.
         migrate(&mut connection, MIGRATIONS).unwrap();
+    }
+
+    #[test]
+    fn line_ending_normalization_in_applied_history_does_not_block_opening() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        // Banco gravado com LF e código embutido com CRLF (ou o contrário).
+        connection
+            .execute(
+                "UPDATE schema_migrations SET source = replace(source, char(13) || char(10), char(10)) WHERE version <= 17",
+                [],
+            )
+            .unwrap();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        let lf_source = MIGRATIONS[14].replace("\r\n", "\n");
+        let mut normalized = MIGRATIONS.to_vec();
+        normalized[14] = &lf_source;
+        connection
+            .execute(
+                "UPDATE schema_migrations SET source = replace(source, char(10), char(13) || char(10)) WHERE version = 15",
+                [],
+            )
+            .unwrap();
+        migrate(&mut connection, &normalized).unwrap();
+        let mut edited = normalized.clone();
+        edited[0] = "SELECT 1;";
+        assert!(migrate(&mut connection, &edited).is_err());
     }
 
     #[test]
