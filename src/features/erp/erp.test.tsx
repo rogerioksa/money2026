@@ -25,7 +25,6 @@ vi.mock("../../services/erp", async (original) => {
     listErpProducts: vi.fn(),
     listErpStockMovements: vi.fn(),
     addErpStockMovement: vi.fn(),
-    importNfeXmlProducts: vi.fn(),
     listErpNfe: vi.fn(),
     saveErpNfe: vi.fn(),
     setErpNfeStatus: vi.fn(),
@@ -225,51 +224,13 @@ it("preenche o relatório MEI automaticamente com os dados do sistema", async ()
   );
 });
 
-it("importa produtos via XML de NF-e na página de produtos", async () => {
+it("não oferece importação de XML de NF-e no módulo de estoque", async () => {
   vi.mocked(erp.listErpProducts).mockResolvedValue([]);
   vi.mocked(erp.listErpStockMovements).mockResolvedValue([]);
-  vi.mocked(erp.importNfeXmlProducts).mockResolvedValue({
-    issuerName: "Fornecedor Exemplo LTDA",
-    issuerDocument: "12345678000190",
-    partnerId: 1,
-    partnerAction: "created",
-    nfeId: 1,
-    nfeAction: "created",
-    invoiceNumber: "123",
-    series: "1",
-    accessKey: null,
-    total: 3100,
-    items: [
-      {
-        productId: 1,
-        code: "SKU-100",
-        barcode: null,
-        name: "Caneca de Porcelana",
-        unit: "UN",
-        quantity: "2",
-        unitPrice: 1550,
-        total: 3100,
-        action: "created",
-      },
-    ],
-    created: 1,
-    updated: 0,
-    unchanged: 0,
-    stockEntered: "2",
-    stockAlreadyImported: false,
-  });
   render(<ErpProductsPage />);
   await screen.findByText("Nenhum produto cadastrado.");
-  const file = new File(["<nfeProc/>"], "nfe.xml", { type: "text/xml" });
-  Object.defineProperty(file, "text", { value: async () => "<nfeProc/>" });
-  fireEvent.change(screen.getByLabelText("Arquivo XML da NF-e"), {
-    target: { files: [file] },
-  });
-  await waitFor(() =>
-    expect(erp.importNfeXmlProducts).toHaveBeenCalledWith("<nfeProc/>", true),
-  );
-  await screen.findByText("Caneca de Porcelana");
-  expect(screen.getAllByText(/1 criado\(s\)/).length).toBeGreaterThan(0);
+  expect(screen.queryByLabelText("Arquivo XML da NF-e")).toBeNull();
+  expect(screen.queryByText(/Importar produtos via XML/)).toBeNull();
 });
 
 it("registra movimentação manual de estoque com quantidade fracionária", async () => {
@@ -301,39 +262,6 @@ it("registra movimentação manual de estoque com quantidade fracionária", asyn
     expect(erp.addErpStockMovement).toHaveBeenCalledWith(
       expect.objectContaining({ quantity: "0,125", productId: 1 }),
     ),
-  );
-});
-
-it("avisa quando a entrada do XML já foi registrada", async () => {
-  vi.mocked(erp.listErpProducts).mockResolvedValue([]);
-  vi.mocked(erp.listErpStockMovements).mockResolvedValue([]);
-  vi.mocked(erp.importNfeXmlProducts).mockResolvedValue({
-    issuerName: "Fornecedor Exemplo LTDA",
-    issuerDocument: "12345678000190",
-    partnerId: 1,
-    partnerAction: "unchanged",
-    nfeId: 1,
-    nfeAction: "unchanged",
-    invoiceNumber: "123",
-    series: "1",
-    accessKey: null,
-    total: 3100,
-    items: [],
-    created: 0,
-    updated: 0,
-    unchanged: 0,
-    stockEntered: "0",
-    stockAlreadyImported: true,
-  });
-  render(<ErpProductsPage />);
-  await screen.findByText("Nenhum produto cadastrado.");
-  const file = new File(["<nfeProc/>"], "nfe.xml", { type: "text/xml" });
-  Object.defineProperty(file, "text", { value: async () => "<nfeProc/>" });
-  fireEvent.change(screen.getByLabelText("Arquivo XML da NF-e"), {
-    target: { files: [file] },
-  });
-  await screen.findByText(
-    /entrada de estoque deste XML já havia sido registrada/,
   );
 });
 

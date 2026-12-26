@@ -109,3 +109,35 @@ it("importa XML de NF-e, cadastra fornecedor e registra a NF-e com a chave", asy
   expect(screen.getByText("Caneca de Porcelana")).toBeTruthy();
   expect(screen.getByText(/1 produto\(s\) criado\(s\)/)).toBeTruthy();
 });
+
+it("avisa na importação quando a entrada de estoque do XML já foi registrada", async () => {
+  vi.mocked(erp.importNfeXmlProducts).mockResolvedValue({
+    issuerName: "Fornecedor Exemplo LTDA",
+    issuerDocument: "12.345.678/0001-90",
+    partnerId: 1,
+    partnerAction: "unchanged",
+    nfeId: 1,
+    nfeAction: "unchanged",
+    invoiceNumber: "123",
+    series: "1",
+    accessKey: null,
+    total: 3100,
+    items: [],
+    created: 0,
+    updated: 0,
+    unchanged: 0,
+    stockEntered: "0",
+    stockAlreadyImported: true,
+  });
+  render(<ImportWorkspace />);
+  fireEvent.click(screen.getByRole("button", { name: "XML de NF-e" }));
+  await screen.findByRole("heading", { name: "Importar XML de NF-e" });
+  const file = new File(["<nfeProc/>"], "nfe.xml", { type: "text/xml" });
+  Object.defineProperty(file, "text", { value: async () => "<nfeProc/>" });
+  fireEvent.change(screen.getByLabelText("Arquivo XML da NF-e"), {
+    target: { files: [file] },
+  });
+  await screen.findByText(
+    /entrada de estoque deste XML já havia sido registrada/,
+  );
+});

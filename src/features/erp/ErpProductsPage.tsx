@@ -1,11 +1,10 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Editor } from "../../components/Editor";
 import { useFormatting } from "../../app/SettingsContext";
 import { localDate } from "../../domain/transactions";
 import {
   addErpStockMovement,
   deleteErpProduct,
-  importNfeXmlProducts,
   listErpProducts,
   listErpStockMovements,
   saveErpProduct,
@@ -14,7 +13,6 @@ import {
   type ErpProduct,
   type ErpProductInput,
   type ErpStockMovement,
-  type NfeXmlImportResult,
   type StockMovementKind,
 } from "../../services/erp";
 import { ConfirmDelete, ErpPageHeader, StatusBadge } from "./ErpCommon";
@@ -140,11 +138,6 @@ export function ErpProductsPage() {
   const [movementQuantity, setMovementQuantity] = useState("1");
   const [movementDate, setMovementDate] = useState(localDate());
   const [movementDescription, setMovementDescription] = useState("");
-  const [addStockOnImport, setAddStockOnImport] = useState(true);
-  const [importing, setImporting] = useState(false);
-  const [importResult, setImportResult] = useState<NfeXmlImportResult | null>(
-    null,
-  );
 
   async function reload() {
     setBusy(true);
@@ -227,36 +220,6 @@ export function ErpProductsPage() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleXmlSelected(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    setBusy(true);
-    setImporting(true);
-    setError("");
-    setNotice("");
-    setImportResult(null);
-    try {
-      const xml = await file.text();
-      const result = await importNfeXmlProducts(xml, addStockOnImport);
-      const [p, m] = await Promise.all([
-        listErpProducts(),
-        listErpStockMovements(),
-      ]);
-      setProducts(p);
-      setMovements(m);
-      setImportResult(result);
-      setNotice(
-        `XML de NF-e importado: ${result.created} criado(s), ${result.updated} atualizado(s), ${result.unchanged} sem alteração.`,
-      );
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setImporting(false);
       setBusy(false);
     }
   }
@@ -403,94 +366,6 @@ export function ErpProductsPage() {
       )}
 
       <div className="settings-groups" style={{ marginTop: 24 }}>
-        <fieldset>
-          <legend>Importar produtos via XML de NF-e</legend>
-          <p className="field-help">
-            Selecione o XML da NF-e (modelo 4.00). Os produtos são
-            criados/atualizados pelo código (cProd) ou pelo nome; o preço de
-            custo vem do valor unitário e o preço de venda é preenchido se
-            estiver zerado.
-          </p>
-          <label>
-            <input
-              type="checkbox"
-              checked={addStockOnImport}
-              onChange={(e) => setAddStockOnImport(e.target.checked)}
-              disabled={busy || importing}
-            />
-            Dar entrada no estoque pela quantidade da NF-e
-          </label>
-          <label htmlFor="erp-nfe-xml-input">Arquivo XML da NF-e</label>
-          <input
-            id="erp-nfe-xml-input"
-            type="file"
-            accept=".xml,text/xml,application/xml"
-            disabled={busy || importing}
-            onChange={(e) => void handleXmlSelected(e)}
-          />
-          {importing && <p role="status">Lendo XML e importando produtos...</p>}
-          {importResult && (
-            <div>
-              <p role="status">
-                XML importado
-                {importResult.issuerName
-                  ? ` (emitente: ${importResult.issuerName}`
-                  : " ("}
-                {importResult.invoiceNumber
-                  ? `, NF-e nº ${importResult.invoiceNumber}`
-                  : ""}
-                {importResult.series ? `, série ${importResult.series}` : ""}
-                ): {importResult.created} criado(s), {importResult.updated}{" "}
-                atualizado(s), {importResult.unchanged} sem alteração
-                {importResult.stockAlreadyImported
-                  ? "; a entrada de estoque deste XML já havia sido registrada."
-                  : importResult.stockEntered !== "0"
-                    ? `, entrada de ${formatStockQuantity(importResult.stockEntered, decimal)} unidade(s) no estoque.`
-                    : "."}
-              </p>
-              <div className="table-scroll">
-                <table>
-                  <caption className="sr-only">
-                    Produtos importados do XML
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th>Produto</th>
-                      <th>Código</th>
-                      <th>Unidade</th>
-                      <th className="money">Qtd.</th>
-                      <th className="money">Valor unitário</th>
-                      <th className="money">Total</th>
-                      <th>Ação</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {importResult.items.map((item, index) => (
-                      <tr key={`${item.productId}-${index}`}>
-                        <th scope="row">{item.name}</th>
-                        <td>{item.code || "—"}</td>
-                        <td>{item.unit}</td>
-                        <td className="money">
-                          {formatStockQuantity(item.quantity, decimal)}
-                        </td>
-                        <td className="money">{formatMoney(item.unitPrice)}</td>
-                        <td className="money">{formatMoney(item.total)}</td>
-                        <td>
-                          {item.action === "created"
-                            ? "Criado"
-                            : item.action === "updated"
-                              ? "Atualizado"
-                              : "Sem alteração"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </fieldset>
-
         <fieldset>
           <legend>Movimentar estoque</legend>
           {products && products.length === 0 ? (
