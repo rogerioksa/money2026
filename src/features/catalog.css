@@ -90,6 +90,28 @@ textarea:focus-visible {
   gap: 12px;
   margin-block: 16px;
 }
+.import-page > fieldset > .toolbar,
+.import-page > fieldset > label[for="import-paste"],
+.import-page > fieldset > textarea {
+  grid-column: 1 / -1;
+}
+.import-page .statement-preview .preview-summary {
+  margin-top: 20px;
+}
+.import-page .statement-preview .preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  font-size: 13px;
+  margin: 10px 0;
+}
+.import-page .statement-preview .muted {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.import-page .statement-preview table {
+  min-width: 0;
+}
 .import-page td {
   overflow-wrap: anywhere;
 }

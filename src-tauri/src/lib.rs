@@ -68,6 +68,8 @@ pub fn run() {
             commands::prepare_restore,
             commands::cancel_restore,
             commands::confirm_restore,
+            commands::preview_statement,
+            commands::commit_statement,
             commands::import_csv_headers,
             commands::prepare_import,
             commands::review_import,

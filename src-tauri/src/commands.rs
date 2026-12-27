@@ -278,6 +278,29 @@ pub async fn confirm_restore(
     with_database(database, move |db| db.confirm_restore(&token, confirmed)).await
 }
 #[tauri::command]
+pub async fn preview_statement(
+    database: State<'_, SharedDatabase>,
+    content: String,
+    filename: String,
+    account_id: Option<i64>,
+) -> Result<crate::persistence::legacy_imports::StatementPreview, String> {
+    with_database(database, move |db| {
+        db.preview_statement(content, filename, account_id)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn commit_statement(
+    database: State<'_, SharedDatabase>,
+    account_id: i64,
+    transactions: Vec<crate::persistence::legacy_imports::StatementTransaction>,
+) -> Result<crate::persistence::legacy_imports::StatementCommitResult, String> {
+    with_database(database, move |db| {
+        db.commit_statement(account_id, transactions)
+    })
+    .await
+}
+#[tauri::command]
 pub async fn import_csv_headers(content: String, delimiter: String) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::domain::import::csv_records(&content, &delimiter).map(|r| r[0].clone())

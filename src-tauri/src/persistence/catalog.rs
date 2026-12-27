@@ -8,7 +8,7 @@ fn storage_error(error: rusqlite::Error) -> String {
     format!("Não foi possível acessar o banco local: {error}")
 }
 
-fn accounts(connection: &Connection, profile_id: i64) -> Result<Vec<Account>, String> {
+pub(super) fn accounts(connection: &Connection, profile_id: i64) -> Result<Vec<Account>, String> {
     let mut statement = connection.prepare("SELECT id, name, type, initial_balance, active, created_at, updated_at FROM accounts WHERE profile_id = ?1 ORDER BY name COLLATE NOCASE, id").map_err(storage_error)?;
     let result = statement
         .query_map([profile_id], |row| {
@@ -28,7 +28,10 @@ fn accounts(connection: &Connection, profile_id: i64) -> Result<Vec<Account>, St
     result
 }
 
-fn categories(connection: &Connection, profile_id: i64) -> Result<Vec<Category>, String> {
+pub(super) fn categories(
+    connection: &Connection,
+    profile_id: i64,
+) -> Result<Vec<Category>, String> {
     let mut statement = connection.prepare("SELECT id, name, type, parent_id, icon, active, created_at, updated_at FROM categories WHERE profile_id = ?1 ORDER BY name COLLATE NOCASE, id").map_err(storage_error)?;
     let result = statement
         .query_map([profile_id], |row| {

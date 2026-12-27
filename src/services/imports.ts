@@ -2,6 +2,23 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Movement } from "../domain/transactions";
 import type { PurchaseInput } from "../domain/purchases";
 
+export interface StatementTransaction {
+  date: string; // ISO AAAA-MM-DD
+  amount: number; // centavos assinados do ponto de vista da conta
+  description: string;
+  externalId?: string;
+  rawCategory?: string;
+  categoryId?: number | null;
+}
+export interface StatementPreview {
+  count: number;
+  skipped: number;
+  transactions: StatementTransaction[];
+}
+export interface StatementCommitResult {
+  imported: number;
+  skipped: number;
+}
 export interface CsvOptions {
   delimiter: string;
   decimal: string;
@@ -86,6 +103,22 @@ async function call<T>(
     throw new Error("Abra a aplicação desktop para importar arquivos locais.");
   return invoke<T>(command, args);
 }
+export const previewStatement = (
+  content: string,
+  filename: string,
+  accountId: number | null,
+) =>
+  call<StatementPreview>("preview_statement", {
+    content,
+    filename,
+    accountId,
+  });
+export const commitStatement = (
+  accountId: number,
+  transactions: StatementTransaction[],
+) =>
+  call<StatementCommitResult>("commit_statement", { accountId, transactions });
+
 export const csvHeaders = (content: string, delimiter: string) =>
   call<string[]>("import_csv_headers", { content, delimiter });
 export const prepareImport = (

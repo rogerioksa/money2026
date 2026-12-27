@@ -122,6 +122,17 @@ impl Database {
         accounts: &[crate::domain::Account],
         categories: &[crate::domain::Category],
     ) -> Result<(), String> {
+        let profile_id = self.active_profile_id()?;
+        Self::validate_movement_in(&self.connection, profile_id, input, accounts, categories)
+    }
+
+    pub(super) fn validate_movement_in(
+        connection: &rusqlite::Connection,
+        profile_id: i64,
+        input: &mut Movement,
+        accounts: &[crate::domain::Account],
+        categories: &[crate::domain::Category],
+    ) -> Result<(), String> {
         input.description = input.description.trim().to_owned();
         if input.description.is_empty()
             || input.description.chars().count() > 240
@@ -144,7 +155,7 @@ impl Database {
         {
             return Err("Tipo ou situação inválida.".into());
         }
-        let valid_date: bool = self.connection.query_row("SELECT length(?1)=10 AND ?1 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(?1,'+0 days') IS ?1 AND substr(?1,1,4) != '0000'", [&input.date], |r| r.get(0)).map_err(|e|e.to_string())?;
+        let valid_date: bool = connection.query_row("SELECT length(?1)=10 AND ?1 GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(?1,'+0 days') IS ?1 AND substr(?1,1,4) != '0000'", [&input.date], |r| r.get(0)).map_err(|e|e.to_string())?;
         if !valid_date {
             return Err("Informe uma data válida.".into());
         }
@@ -163,10 +174,9 @@ impl Database {
         {
             return Err("Transferência exige duas contas diferentes e não usa categoria.".into());
         }
-        let profile_id = self.active_profile_id()?;
         let previous = if input.id.is_some() {
             read_matching(
-                &self.connection,
+                connection,
                 "WHERE id=?1 AND profile_id=?2",
                 &[&input.id, &profile_id],
             )?

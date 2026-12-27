@@ -1,6 +1,7 @@
 pub mod cards;
 use serde::{Deserialize, Serialize};
 pub mod import;
+pub mod legacy_import;
 pub mod money;
 pub mod period;
 

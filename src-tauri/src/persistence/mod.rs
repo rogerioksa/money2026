@@ -11,6 +11,7 @@ pub mod dashboard;
 pub mod erp;
 pub mod imports;
 pub mod invoice_events;
+pub mod legacy_imports;
 pub mod mei;
 pub mod metadata;
 mod migrations;
