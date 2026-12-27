@@ -7,10 +7,27 @@ import {
   commitStatement,
   previewStatement,
   readImportFile,
+  type StatementImportOptions,
   type StatementTransaction,
 } from "../../services/imports";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+type ColumnPreset =
+  "auto" | "date-desc-amount" | "date-amount-desc" | "desc-date-amount";
+
+const COLUMN_PRESETS: Record<
+  ColumnPreset,
+  Pick<
+    StatementImportOptions,
+    "dateColumn" | "descriptionColumn" | "amountColumn"
+  >
+> = {
+  auto: {},
+  "date-desc-amount": { dateColumn: 0, descriptionColumn: 1, amountColumn: 2 },
+  "date-amount-desc": { dateColumn: 0, descriptionColumn: 2, amountColumn: 1 },
+  "desc-date-amount": { dateColumn: 1, descriptionColumn: 0, amountColumn: 2 },
+};
 
 /** Importador do Money 2026 legado: QIF / OFX / CSV / texto colado,
  * dedup por (data, valor assinado, descrição) e vínculo automático de categoria
@@ -28,6 +45,13 @@ export function ImportPage({ onImported }: { onImported?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
+  const [format, setFormat] = useState("auto");
+  const [delimiter, setDelimiter] = useState("");
+  const [dateFormat, setDateFormat] = useState("");
+  const [decimal, setDecimal] = useState("");
+  const [columnOrder, setColumnOrder] = useState<ColumnPreset>("auto");
+  const [hasHeader, setHasHeader] = useState("auto");
+  const [invertSign, setInvertSign] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
 
@@ -82,6 +106,29 @@ export function ImportPage({ onImported }: { onImported?: () => void }) {
   const accountName = accounts.find((a) => a.id === accountId)?.name ?? "Conta";
   const total = sumMoney(transactions.map((t) => Math.abs(t.amount)));
   const activeAccounts = accounts.filter((a) => a.active);
+
+  function customOptions(): StatementImportOptions | null {
+    if (
+      format === "auto" &&
+      delimiter === "" &&
+      dateFormat === "" &&
+      decimal === "" &&
+      columnOrder === "auto" &&
+      hasHeader === "auto" &&
+      !invertSign
+    ) {
+      return null;
+    }
+    return {
+      format,
+      delimiter,
+      dateFormat,
+      decimal,
+      ...COLUMN_PRESETS[columnOrder],
+      hasHeader: hasHeader === "auto" ? null : hasHeader === "yes",
+      invertSign,
+    };
+  }
 
   return (
     <section className="import-page" aria-label="Importar extrato">
@@ -157,11 +204,10 @@ export function ImportPage({ onImported }: { onImported?: () => void }) {
                 ).toUpperCase();
                 filename = file.name;
               }
-              const result = await previewStatement(
-                content,
-                filename,
-                accountId,
-              );
+              const options = customOptions();
+              const result = options
+                ? await previewStatement(content, filename, accountId, options)
+                : await previewStatement(content, filename, accountId);
               setTransactions(result.transactions);
               setSkipped(result.skipped);
               setSourceName(file && !pastedText ? file.name : "texto colado");
@@ -191,6 +237,105 @@ export function ImportPage({ onImported }: { onImported?: () => void }) {
             }
           }}
         />
+        <p className="muted">
+          Formato do texto/CSV (opcional): informe separador, data, colunas e
+          sinal quando a detecção automática não reconhecer o extrato. QIF e OFX
+          seguem o próprio formato.
+        </p>
+        <div
+          className="form-grid"
+          role="group"
+          aria-label="Opções de formato do texto"
+        >
+          <label>
+            Formato do arquivo ou texto
+            <select value={format} onChange={(e) => setFormat(e.target.value)}>
+              <option value="auto">Automático</option>
+              <option value="text">Texto colado ou delimitado</option>
+              <option value="csv">CSV</option>
+              <option value="ofx">OFX/QFX</option>
+              <option value="qif">QIF</option>
+            </select>
+          </label>
+          <label>
+            Separador de colunas
+            <select
+              value={delimiter}
+              onChange={(e) => setDelimiter(e.target.value)}
+            >
+              <option value="">Automático</option>
+              <option value=";">Ponto e vírgula (;)</option>
+              <option value=",">Vírgula (,)</option>
+              <option value={"\t"}>Tabulação</option>
+              <option value="|">Barra vertical (|)</option>
+            </select>
+          </label>
+          <label>
+            Formato da data
+            <select
+              value={dateFormat}
+              onChange={(e) => setDateFormat(e.target.value)}
+            >
+              <option value="">Automático</option>
+              {[
+                "DD/MM/AAAA",
+                "DD/MM/AA",
+                "DD-MM-AAAA",
+                "DD.MM.AAAA",
+                "MM/DD/AAAA",
+                "AAAA-MM-DD",
+              ].map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Separador decimal
+            <select
+              value={decimal}
+              onChange={(e) => setDecimal(e.target.value)}
+            >
+              <option value="">Automático</option>
+              <option value=",">Vírgula (12,34)</option>
+              <option value=".">Ponto (12.34)</option>
+            </select>
+          </label>
+          <label>
+            Ordem das colunas
+            <select
+              value={columnOrder}
+              onChange={(e) => setColumnOrder(e.target.value as ColumnPreset)}
+            >
+              <option value="auto">Automática</option>
+              <option value="date-desc-amount">Data; Descrição; Valor</option>
+              <option value="date-amount-desc">Data; Valor; Descrição</option>
+              <option value="desc-date-amount">Descrição; Data; Valor</option>
+            </select>
+          </label>
+          <label>
+            Primeira linha
+            <select
+              value={hasHeader}
+              onChange={(e) => setHasHeader(e.target.value)}
+            >
+              <option value="auto">Detectar automaticamente</option>
+              <option value="yes">É cabeçalho (ignorar)</option>
+              <option value="no">É lançamento</option>
+            </select>
+          </label>
+          <label>
+            Sinal dos valores
+            <select
+              value={invertSign ? "invert" : "standard"}
+              onChange={(e) => setInvertSign(e.target.value === "invert")}
+            >
+              <option value="standard">Negativo = débito (padrão)</option>
+              <option value="invert">Positivo = débito (inverter)</option>
+            </select>
+          </label>
+        </div>
         <div className="toolbar">
           <button
             className="action"

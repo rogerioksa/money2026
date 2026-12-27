@@ -3,7 +3,7 @@
 //! histórico da descrição.
 
 use super::{catalog, transactions::Movement, Database};
-use crate::domain::legacy_import::parse_statement;
+use crate::domain::legacy_import::{parse_statement_with_options, StatementImportOptions};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -143,10 +143,26 @@ impl Database {
         filename: String,
         account_id: Option<i64>,
     ) -> Result<StatementPreview, String> {
+        self.preview_statement_with_options(content, filename, account_id, None)
+    }
+
+    pub fn preview_statement_with_options(
+        &self,
+        content: String,
+        filename: String,
+        account_id: Option<i64>,
+        options: Option<StatementImportOptions>,
+    ) -> Result<StatementPreview, String> {
         if content.trim().is_empty() {
             return Err("conteúdo vazio".into());
         }
-        let parsed = parse_statement(&content, &filename)?;
+        let parsed = parse_statement_with_options(
+            &content,
+            &filename,
+            options
+                .as_ref()
+                .unwrap_or(&StatementImportOptions::default()),
+        )?;
         let profile_id = self.active_profile_id()?;
         let existing = match account_id {
             Some(id) => {
@@ -356,6 +372,29 @@ mod tests {
             .unwrap()
             .iter()
             .any(|c| c.id == category_id));
+    }
+
+    #[test]
+    fn preview_statement_accepts_text_format_options() {
+        let (_dir, db, account_id) = setup();
+        let preview = db
+            .preview_statement_with_options(
+                "Data;Descrição;Valor\n15/03/2026;Padaria;-25,90\n".into(),
+                "extrato-colado.txt".into(),
+                Some(account_id),
+                Some(StatementImportOptions {
+                    format: "text".into(),
+                    delimiter: ";".into(),
+                    date_format: "DD/MM/AAAA".into(),
+                    decimal: ",".into(),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        assert_eq!(preview.count, 1);
+        assert_eq!(preview.transactions[0].date, "2026-03-15");
+        assert_eq!(preview.transactions[0].amount, -2590);
+        assert_eq!(preview.transactions[0].description, "PADARIA");
     }
 
     #[test]

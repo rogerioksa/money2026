@@ -135,3 +135,194 @@ fn dispatch_detects_format_and_rejects_unknown() {
     assert!(parse_statement("isso nao e um extrato", "x.txt").is_err());
     assert!(parse_statement("", "e.qif").unwrap().is_empty());
 }
+
+#[test]
+fn custom_text_semicolon_format_with_columns_date_and_sign() {
+    let content =
+        "Data; Descrição; Valor\n15/03/2026; Padaria; -25,90\n16/03/2026; Salário; 1.250,00\n";
+    let options = StatementImportOptions {
+        format: "text".into(),
+        delimiter: ";".into(),
+        date_format: "DD/MM/AAAA".into(),
+        decimal: ",".into(),
+        ..Default::default()
+    };
+    let rows = parse_statement_with_options(content, "extrato-colado.txt", &options).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].date, "2026-03-15");
+    assert_eq!(rows[0].amount, -2590);
+    assert_eq!(rows[0].description, "PADARIA");
+    assert_eq!(rows[1].date, "2026-03-16");
+    assert_eq!(rows[1].amount, 125000);
+    assert_eq!(rows[1].description, "SALÁRIO");
+}
+
+#[test]
+fn custom_text_column_order_without_header_and_inverted_sign() {
+    let options = StatementImportOptions {
+        format: "text".into(),
+        delimiter: ";".into(),
+        date_format: "DD/MM/AAAA".into(),
+        decimal: ",".into(),
+        date_column: Some(0),
+        description_column: Some(1),
+        amount_column: Some(2),
+        has_header: Some(false),
+        invert_sign: true,
+        ..Default::default()
+    };
+    let rows =
+        parse_statement_with_options("15/03/2026;Padaria;25,90\n", "texto.txt", &options).unwrap();
+    assert_eq!(rows[0].date, "2026-03-15");
+    assert_eq!(rows[0].amount, -2590);
+    assert_eq!(rows[0].description, "PADARIA");
+
+    let reordered = StatementImportOptions {
+        format: "auto".into(),
+        delimiter: ",".into(),
+        date_format: "DD/MM/AAAA".into(),
+        decimal: ",".into(),
+        date_column: Some(2),
+        description_column: Some(0),
+        amount_column: Some(1),
+        has_header: Some(false),
+        invert_sign: false,
+        ..Default::default()
+    };
+    let rows =
+        parse_statement_with_options("Padaria,\"-25,90\",15/03/2026\n", "texto.txt", &reordered)
+            .unwrap();
+    assert_eq!(rows[0].date, "2026-03-15");
+    assert_eq!(rows[0].amount, -2590);
+    assert_eq!(rows[0].description, "PADARIA");
+}
+
+#[test]
+fn custom_date_format_controls_dates_and_two_digit_years() {
+    let options = StatementImportOptions {
+        format: "text".into(),
+        date_format: "MM/DD/AAAA".into(),
+        decimal: ",".into(),
+        ..Default::default()
+    };
+    let rows =
+        parse_statement_with_options("03/04/2026 Padaria -10,00\n", "texto.txt", &options).unwrap();
+    assert_eq!(rows[0].date, "2026-03-04");
+    assert_eq!(rows[0].amount, -1000);
+
+    let options = StatementImportOptions {
+        format: "text".into(),
+        date_format: "DD/MM/AA".into(),
+        decimal: ",".into(),
+        ..Default::default()
+    };
+    let rows =
+        parse_statement_with_options("15/03/26 Padaria -10,00\n", "texto.txt", &options).unwrap();
+    assert_eq!(rows[0].date, "2026-03-15");
+}
+
+#[test]
+fn custom_options_apply_to_pasted_delimited_text_in_auto_mode() {
+    let options = StatementImportOptions {
+        delimiter: ",".into(),
+        date_format: "DD/MM/AAAA".into(),
+        decimal: ",".into(),
+        ..Default::default()
+    };
+    let rows = parse_statement_with_options(
+        "15/03/2026,\"Padaria, Centro\",\"-25,90\"\n",
+        "extrato-colado.txt",
+        &options,
+    )
+    .unwrap();
+    assert_eq!(rows[0].date, "2026-03-15");
+    assert_eq!(rows[0].amount, -2590);
+    assert_eq!(rows[0].description, "PADARIA, CENTRO");
+}
+
+#[test]
+fn csv_type_column_and_thousands_formats_work() {
+    let content =
+        "Data;Descrição;Valor;Tipo\n15/03/2026;Padaria;25,90;D\n16/03/2026;Salário;1.250,00;C\n";
+    let options = StatementImportOptions {
+        format: "csv".into(),
+        delimiter: ";".into(),
+        date_format: "DD/MM/AAAA".into(),
+        decimal: ",".into(),
+        ..Default::default()
+    };
+    let rows = parse_statement_with_options(content, "extrato.csv", &options).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].amount, -2590);
+    assert_eq!(rows[1].amount, 125000);
+
+    let rows = parse_csv(
+        "Date,Description,Amount\n03/15/2026,Padaria,\"-1,234.56\"\n03/16/2026,Salario,\"2,000.00\"\n",
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].date, "2026-03-15");
+    assert_eq!(rows[0].amount, -123456);
+    assert_eq!(rows[1].amount, 200000);
+}
+
+#[test]
+fn ofx_accepts_brazilian_numbers_and_ignores_zero_amounts() {
+    let content = "<OFX><STMTTRN><DTPOSTED>20260315120000[-3:BRT]<TRNAMT>-1.234,56<NAME>Compra<MEMO>Loja</STMTTRN><STMTTRN><DTPOSTED>20260316<TRNAMT>0.00<NAME>Zero</STMTTRN></OFX>";
+    let rows = parse_ofx(content).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].date, "2026-03-15");
+    assert_eq!(rows[0].amount, -123456);
+    assert_eq!(rows[0].description, "COMPRA LOJA");
+}
+
+#[test]
+fn qif_ignores_zero_amount_entries() {
+    let rows = parse_qif("!Type:Bank\nD01/01/2026\nT0.00\nPZerado\n^\n").unwrap();
+    assert!(rows.is_empty());
+}
+
+#[test]
+fn csv_quotes_protect_delimiters_and_decimal_commas() {
+    let content = "Data;Descrição;Valor\n22/10/2026;\"Mercado, padaria, centro, sul\";-49,42\n23/10/2026;\"Loja, bairro\";-10,00\n";
+    let rows = parse_csv(content).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].description, "MERCADO, PADARIA, CENTRO, SUL");
+    assert_eq!(rows[0].amount, -4942);
+    assert_eq!(rows[1].description, "LOJA, BAIRRO");
+    assert_eq!(rows[1].amount, -1000);
+}
+
+#[test]
+fn rejects_invalid_format_options() {
+    let invalid_delimiter = StatementImportOptions {
+        format: "text".into(),
+        delimiter: "x".into(),
+        ..Default::default()
+    };
+    assert!(parse_statement_with_options(
+        "15/03/2026 Padaria -10,00",
+        "texto.txt",
+        &invalid_delimiter
+    )
+    .is_err());
+    let invalid_date = StatementImportOptions {
+        format: "text".into(),
+        date_format: "DD/XX/AAAA".into(),
+        ..Default::default()
+    };
+    assert!(
+        parse_statement_with_options("15/03/2026 Padaria -10,00", "texto.txt", &invalid_date)
+            .is_err()
+    );
+    let invalid_format = StatementImportOptions {
+        format: "pdf".into(),
+        ..Default::default()
+    };
+    assert!(parse_statement_with_options(
+        "15/03/2026 Padaria -10,00",
+        "texto.txt",
+        &invalid_format
+    )
+    .is_err());
+}

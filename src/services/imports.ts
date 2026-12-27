@@ -19,6 +19,18 @@ export interface StatementCommitResult {
   imported: number;
   skipped: number;
 }
+export interface StatementImportOptions {
+  format?: string;
+  delimiter?: string;
+  dateFormat?: string;
+  decimal?: string;
+  dateColumn?: number | null;
+  descriptionColumn?: number | null;
+  amountColumn?: number | null;
+  typeColumn?: number | null;
+  hasHeader?: boolean | null;
+  invertSign?: boolean;
+}
 export interface CsvOptions {
   delimiter: string;
   decimal: string;
@@ -107,11 +119,13 @@ export const previewStatement = (
   content: string,
   filename: string,
   accountId: number | null,
+  options?: StatementImportOptions | null,
 ) =>
   call<StatementPreview>("preview_statement", {
     content,
     filename,
     accountId,
+    options: options ?? null,
   });
 export const commitStatement = (
   accountId: number,

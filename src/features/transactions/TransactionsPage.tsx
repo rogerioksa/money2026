@@ -15,6 +15,11 @@ import {
   type Movement,
 } from "../../domain/transactions";
 import { useFormatting } from "../../app/SettingsContext";
+import {
+  bindingToAria,
+  matchesBinding,
+  useShortcutBindings,
+} from "../../app/shortcuts";
 import { listAccounts, listCategories } from "../../services/catalog";
 import {
   saveTransaction,
@@ -33,6 +38,8 @@ export function TransactionsPage({
   onRequestHandled?: () => void;
 }) {
   const { formatMoney, displayDate } = useFormatting();
+  const bindings = useShortcutBindings();
+  const newKeys = bindings["new"] ?? "";
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [referenceError, setReferenceError] = useState("");
@@ -96,24 +103,16 @@ export function TransactionsPage({
   ]);
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
-      if (
-        event.ctrlKey &&
-        !event.altKey &&
-        !event.shiftKey &&
-        !event.metaKey &&
-        !event.repeat &&
-        event.key.toLowerCase() === "n" &&
-        canCreate &&
-        !document.querySelector("dialog[open]")
-      ) {
-        event.preventDefault();
-        catalog.clearFeedback();
-        setEditing(null);
-      }
+      if (event.repeat || !matchesBinding(event, newKeys)) return;
+      if (document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      if (!canCreate) return;
+      catalog.clearFeedback();
+      setEditing(null);
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [canCreate]);
+  }, [canCreate, newKeys]);
   useEffect(() => {
     let active = true;
     setReady(false);
@@ -163,7 +162,7 @@ export function TransactionsPage({
           <button
             className="action primary"
             disabled={!canCreate}
-            aria-keyshortcuts="Control+n"
+            aria-keyshortcuts={bindingToAria(newKeys)}
             aria-describedby="new-transaction-shortcut"
             onClick={() => {
               catalog.clearFeedback();
@@ -173,7 +172,7 @@ export function TransactionsPage({
             Nova transação
           </button>
           <small id="new-transaction-shortcut">
-            Atalho: Ctrl+N. Escape fecha o editor.
+            Atalho: {newKeys || "sem atalho"}. Escape fecha o editor.
           </small>
         </div>
       </div>

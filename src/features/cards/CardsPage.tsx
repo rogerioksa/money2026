@@ -11,6 +11,7 @@ import {
   setCardActive,
   deleteCard,
 } from "../../services/cards";
+import { useRegisterNew } from "../../app/ShortcutsContext";
 import { useCatalog } from "../useCatalog";
 import { CardForm } from "./CardForm";
 import { CardCalendar } from "./CardCalendar";
@@ -62,6 +63,17 @@ export function CardsPage({
     if (await catalog.mutate(() => saveCard(input), "Cartão salvo."))
       setEditing(undefined);
   }
+  useRegisterNew(
+    () => {
+      catalog.clearFeedback();
+      setEditing(null);
+    },
+    Boolean(catalog.items) &&
+      Boolean(accounts) &&
+      !catalog.busy &&
+      editing === undefined &&
+      !selected,
+  );
   const visible = (catalog.items ?? []).filter(
     (c) => filter === "all" || c.active === (filter === "active"),
   );

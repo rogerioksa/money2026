@@ -283,9 +283,10 @@ pub async fn preview_statement(
     content: String,
     filename: String,
     account_id: Option<i64>,
+    options: Option<crate::domain::legacy_import::StatementImportOptions>,
 ) -> Result<crate::persistence::legacy_imports::StatementPreview, String> {
     with_database(database, move |db| {
-        db.preview_statement(content, filename, account_id)
+        db.preview_statement_with_options(content, filename, account_id, options)
     })
     .await
 }

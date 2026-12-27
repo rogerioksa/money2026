@@ -26,10 +26,26 @@ pub struct ImportedTransaction {
     pub raw_category: String,
 }
 
-#[derive(Clone, Copy)]
-enum Rounding {
-    HalfUp,
-    HalfEven,
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct StatementImportOptions {
+    /// "auto" | "csv" | "ofx" | "qif" | "text"
+    pub format: String,
+    /// "" / "auto" | ";" | "," | "\t" | "|"
+    pub delimiter: String,
+    /// "" / "auto" | padrão com DD, MM e AAAA/YYYY (ex.: DD/MM/AAAA, MM/AAAA)
+    pub date_format: String,
+    /// "" / "auto" | "," | "."
+    pub decimal: String,
+    /// Colunas 0-based. None = automático/cabeçalho.
+    pub date_column: Option<usize>,
+    pub description_column: Option<usize>,
+    pub amount_column: Option<usize>,
+    pub type_column: Option<usize>,
+    /// Some(true)=primeira linha (ou cabeçalho reconhecido) é cabeçalho.
+    pub has_header: Option<bool>,
+    /// Inverte o sinal quando não há coluna de tipo reconhecida.
+    pub invert_sign: bool,
 }
 
 fn norm(value: &str) -> String {
@@ -98,8 +114,8 @@ fn validate_iso_date(iso: &str) -> Result<String, String> {
 }
 
 /// Converte decimal textual em centavos inteiros, sem float (equivalente a
-/// `(Decimal(text) * 100).to_integral_value(...)` do legado).
-fn decimal_to_cents(text: &str, rounding: Rounding) -> Result<i64, String> {
+/// `(Decimal(text) * 100).to_integral_value(HALF_EVEN)` do legado).
+fn decimal_to_cents(text: &str) -> Result<i64, String> {
     let trimmed = text.trim();
     let (negative, unsigned) = if let Some(rest) = trimmed.strip_prefix('-') {
         (true, rest)
@@ -132,12 +148,7 @@ fn decimal_to_cents(text: &str, rounding: Rounding) -> Result<i64, String> {
         if f.len() > 2 {
             let third = i128::from(f[2] - b'0');
             let rest_nonzero = f[3..].iter().any(|b| *b != b'0');
-            let round_up = third > 5
-                || (third == 5
-                    && match rounding {
-                        Rounding::HalfUp => true,
-                        Rounding::HalfEven => rest_nonzero || cents % 2 != 0,
-                    });
+            let round_up = third > 5 || (third == 5 && (rest_nonzero || cents % 2 != 0));
             if round_up {
                 cents += 1;
             }
@@ -151,6 +162,635 @@ fn decimal_to_cents(text: &str, rounding: Rounding) -> Result<i64, String> {
     } else {
         cents as i64
     })
+}
+
+// ---------- opções de texto/CSV: dinheiro, datas e delimitadores ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DecimalHint {
+    Auto,
+    Comma,
+    Dot,
+}
+
+fn parse_decimal_hint(value: &str) -> Result<DecimalHint, String> {
+    match value.trim() {
+        "" | "auto" => Ok(DecimalHint::Auto),
+        "," => Ok(DecimalHint::Comma),
+        "." => Ok(DecimalHint::Dot),
+        _ => Err("Separador decimal inválido. Use vírgula ou ponto.".into()),
+    }
+}
+
+fn parse_delimiter_option(value: &str) -> Result<Option<char>, String> {
+    if value == "\t" || value == "\\t" || value.eq_ignore_ascii_case("tab") {
+        return Ok(Some('\t'));
+    }
+    match value.trim() {
+        "" | "auto" => Ok(None),
+        ";" => Ok(Some(';')),
+        "," => Ok(Some(',')),
+        "|" => Ok(Some('|')),
+        other => Err(format!(
+            "Separador inválido: {other:?}. Use ponto e vírgula, vírgula, tabulação ou |."
+        )),
+    }
+}
+
+fn valid_grouping(part: &str, sep: char) -> bool {
+    if !part.contains(sep) {
+        return !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    }
+    let groups: Vec<&str> = part.split(sep).collect();
+    !groups[0].is_empty()
+        && groups[0].len() <= 3
+        && groups[0].bytes().all(|b| b.is_ascii_digit())
+        && groups[1..]
+            .iter()
+            .all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Normaliza um número textual para `dígitos[.fração]` sem usar float.
+fn normalize_number(raw: &str, hint: DecimalHint) -> Result<String, String> {
+    if raw.is_empty()
+        || !raw
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.' || b == b',')
+    {
+        return Err(format!("valor monetário inválido: {raw:?}"));
+    }
+    if raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(raw.to_owned());
+    }
+    let dots = raw.matches('.').count();
+    let commas = raw.matches(',').count();
+    let decimal_char: Option<char> = match hint {
+        DecimalHint::Comma => Some(','),
+        DecimalHint::Dot => Some('.'),
+        DecimalHint::Auto => {
+            if dots > 0 && commas > 0 {
+                let last_dot = raw.rfind('.').unwrap_or(0);
+                let last_comma = raw.rfind(',').unwrap_or(0);
+                Some(if last_comma > last_dot { ',' } else { '.' })
+            } else if commas > 0 {
+                if commas > 1 {
+                    None
+                } else {
+                    let mut parts = raw.split(',');
+                    let before = parts.next().unwrap_or("");
+                    let after = parts.next().unwrap_or("");
+                    if after.len() == 3 && !before.starts_with('0') && before.len() <= 3 {
+                        None
+                    } else {
+                        Some(',')
+                    }
+                }
+            } else if dots > 0 {
+                if dots > 1 {
+                    None
+                } else {
+                    let mut parts = raw.split('.');
+                    let before = parts.next().unwrap_or("");
+                    let after = parts.next().unwrap_or("");
+                    if after.len() == 3 && !before.is_empty() && before != "0" && before.len() <= 3
+                    {
+                        None
+                    } else {
+                        Some('.')
+                    }
+                }
+            } else {
+                None
+            }
+        }
+    };
+    if let Some(dec) = decimal_char {
+        if raw.matches(dec).count() > 1 {
+            return Err(format!("valor monetário inválido: {raw:?}"));
+        }
+        let group = if dec == ',' { '.' } else { ',' };
+        let mut parts = raw.split(dec);
+        let integer_raw = parts.next().unwrap_or("");
+        let fraction = parts.next().unwrap_or("");
+        if parts.next().is_some()
+            || !valid_grouping(integer_raw, group)
+            || !fraction.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(format!("valor monetário inválido: {raw:?}"));
+        }
+        let integer = integer_raw.replace(group, "");
+        if fraction.is_empty() {
+            return Ok(integer);
+        }
+        return Ok(format!("{integer}.{fraction}"));
+    }
+    if dots > 0 && commas > 0 {
+        return Err(format!("valor monetário inválido: {raw:?}"));
+    }
+    let sep = if dots > 0 { '.' } else { ',' };
+    if !valid_grouping(raw, sep) {
+        return Err(format!("valor monetário inválido: {raw:?}"));
+    }
+    Ok(raw.split(sep).collect::<Vec<_>>().concat())
+}
+
+fn parse_money_text(text: &str, hint: DecimalHint) -> Result<i64, String> {
+    let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut cleaned = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if (chars[i] == 'R' || chars[i] == 'r') && i + 1 < chars.len() && chars[i + 1] == '$' {
+            i += 2;
+            continue;
+        }
+        cleaned.push(chars[i]);
+        i += 1;
+    }
+    if cleaned.is_empty() {
+        return Err(format!("valor monetário inválido: {text:?}"));
+    }
+    let mut negative = false;
+    if cleaned.starts_with('(') && cleaned.ends_with(')') {
+        negative = true;
+        cleaned = cleaned[1..cleaned.len() - 1].to_owned();
+    } else if cleaned.contains('(') || cleaned.contains(')') {
+        return Err(format!("valor monetário inválido: {text:?}"));
+    }
+    if let Some(rest) = cleaned.strip_prefix('-') {
+        negative = true;
+        cleaned = rest.to_owned();
+    } else if let Some(rest) = cleaned.strip_prefix('+') {
+        cleaned = rest.to_owned();
+    }
+    if let Some(rest) = cleaned.strip_suffix('-') {
+        negative = true;
+        cleaned = rest.to_owned();
+    }
+    if cleaned.is_empty() {
+        return Err(format!("valor monetário inválido: {text:?}"));
+    }
+    let normalized = normalize_number(&cleaned, hint)?;
+    let cents =
+        decimal_to_cents(&normalized).map_err(|_| format!("valor monetário inválido: {text:?}"))?;
+    Ok(if negative { -cents } else { cents })
+}
+
+#[derive(Clone, Debug)]
+enum DateField {
+    Day,
+    Month,
+    Year,
+}
+
+#[derive(Clone, Debug)]
+enum PatternItem {
+    Field {
+        field: DateField,
+        width: usize,
+        max_width: usize,
+    },
+    Sep,
+}
+
+fn is_date_sep(byte: u8) -> bool {
+    byte == b'/' || byte == b'.' || byte == b'-'
+}
+
+fn compile_date_format(format: &str) -> Result<Option<Vec<PatternItem>>, String> {
+    let trimmed = format.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+        return Ok(None);
+    }
+    let upper = trimmed
+        .to_uppercase()
+        .replace("AAAA", "YYYY")
+        .replace("AA", "YY");
+    let bytes = upper.as_bytes();
+    let mut items = Vec::new();
+    let mut has_month = false;
+    let mut has_year = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &upper[i..];
+        let token = if rest.starts_with("YYYY") {
+            Some((DateField::Year, 4, 4, 4))
+        } else if rest.starts_with("YY") {
+            Some((DateField::Year, 2, 2, 2))
+        } else if rest.starts_with("MM") {
+            Some((DateField::Month, 2, 2, 2))
+        } else if rest.starts_with('M') {
+            Some((DateField::Month, 1, 2, 1))
+        } else if rest.starts_with("DD") {
+            Some((DateField::Day, 2, 2, 2))
+        } else if rest.starts_with('D') {
+            Some((DateField::Day, 1, 2, 1))
+        } else {
+            None
+        };
+        if let Some((field, width, max_width, consumed)) = token {
+            if matches!(field, DateField::Month) {
+                has_month = true;
+            }
+            if matches!(field, DateField::Year) {
+                has_year = true;
+            }
+            items.push(PatternItem::Field {
+                field,
+                width,
+                max_width,
+            });
+            i += consumed;
+        } else {
+            let ch = rest.chars().next().unwrap_or('\0');
+            if ch.is_ascii_alphabetic() {
+                return Err(format!(
+                    "Formato de data inválido: {format:?}. Use DD, MM e AAAA (ex.: DD/MM/AAAA)."
+                ));
+            }
+            if !matches!(items.last(), Some(PatternItem::Sep)) {
+                items.push(PatternItem::Sep);
+            }
+            i += ch.len_utf8();
+        }
+    }
+    if !has_month || !has_year {
+        return Err(format!(
+            "Formato de data inválido: {format:?}. Informe mês e ano (ex.: DD/MM/AAAA)."
+        ));
+    }
+    Ok(Some(items))
+}
+
+fn digits_end(bytes: &[u8], start: usize, max: usize) -> usize {
+    let mut end = start;
+    while end < bytes.len() && end - start < max && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    end
+}
+
+fn match_date_at(line: &str, start: usize, items: &[PatternItem]) -> Option<(usize, String)> {
+    let bytes = line.as_bytes();
+    if start > 0 && bytes[start - 1].is_ascii_digit() {
+        return None;
+    }
+    let mut pos = start;
+    let mut day: Option<u32> = None;
+    let mut month: Option<u32> = None;
+    let mut year: Option<u32> = None;
+    let mut year_two_digits = false;
+    for (idx, item) in items.iter().enumerate() {
+        match item {
+            PatternItem::Sep => {
+                let sep_start = pos;
+                while pos < bytes.len()
+                    && (is_date_sep(bytes[pos]) || bytes[pos].is_ascii_whitespace())
+                {
+                    pos += 1;
+                }
+                if pos == sep_start {
+                    return None;
+                }
+            }
+            PatternItem::Field {
+                field,
+                width,
+                max_width,
+            } => {
+                let next_is_sep = matches!(items.get(idx + 1), Some(PatternItem::Sep));
+                let is_last = idx + 1 == items.len();
+                let limit = if next_is_sep || is_last {
+                    *max_width
+                } else {
+                    *width
+                };
+                let end = digits_end(bytes, pos, limit);
+                let count = end - pos;
+                if count == 0 {
+                    return None;
+                }
+                if matches!(field, DateField::Year) && count != *width {
+                    return None;
+                }
+                if !next_is_sep && !is_last && count != *width {
+                    return None;
+                }
+                if is_last && end < bytes.len() && bytes[end].is_ascii_digit() {
+                    return None;
+                }
+                let value: u32 = line[pos..end].parse().ok()?;
+                match field {
+                    DateField::Day => day = Some(value),
+                    DateField::Month => month = Some(value),
+                    DateField::Year => {
+                        year = Some(value);
+                        year_two_digits = *width == 2;
+                    }
+                }
+                pos = end;
+            }
+        }
+    }
+    let month = month?;
+    let raw_year = year?;
+    let year = if year_two_digits {
+        if raw_year > 50 {
+            1900 + raw_year
+        } else {
+            2000 + raw_year
+        }
+    } else {
+        raw_year
+    };
+    let day = day.unwrap_or(1);
+    let iso = format!("{year:04}-{month:02}-{day:02}");
+    validate_iso_date(&iso).ok().map(|iso| (pos, iso))
+}
+
+fn find_auto_date(text: &str) -> Option<(usize, usize, String)> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() || (i > 0 && bytes[i - 1].is_ascii_digit()) {
+            i += 1;
+            continue;
+        }
+        if i + 10 <= bytes.len()
+            && bytes[i..i + 4].iter().all(u8::is_ascii_digit)
+            && bytes[i + 4] == b'-'
+            && bytes[i + 5..i + 7].iter().all(u8::is_ascii_digit)
+            && bytes[i + 7] == b'-'
+            && bytes[i + 8..i + 10].iter().all(u8::is_ascii_digit)
+            && (i + 10 == bytes.len() || !bytes[i + 10].is_ascii_digit())
+        {
+            if let Ok(iso) = validate_iso_date(&text[i..i + 10]) {
+                return Some((i, i + 10, iso));
+            }
+        }
+        let d_end = digits_end(bytes, i, 2);
+        if d_end > i && d_end < bytes.len() && is_date_sep(bytes[d_end]) {
+            let m_start = d_end + 1;
+            let m_end = digits_end(bytes, m_start, 2);
+            if m_end > m_start && m_end < bytes.len() && is_date_sep(bytes[m_end]) {
+                let y_start = m_end + 1;
+                let y_end = digits_end(bytes, y_start, 4);
+                let y_len = y_end - y_start;
+                if (y_len == 2 || y_len == 4)
+                    && (y_end == bytes.len() || !bytes[y_end].is_ascii_digit())
+                {
+                    if let (Ok(first), Ok(second), Ok(raw_year)) = (
+                        text[i..d_end].parse::<u32>(),
+                        text[m_start..m_end].parse::<u32>(),
+                        text[y_start..y_end].parse::<u32>(),
+                    ) {
+                        let mut day = first;
+                        let mut month = second;
+                        if !(1..=12).contains(&month) {
+                            std::mem::swap(&mut day, &mut month);
+                        }
+                        let year = if y_len == 2 {
+                            if raw_year > 50 {
+                                1900 + raw_year
+                            } else {
+                                2000 + raw_year
+                            }
+                        } else {
+                            raw_year
+                        };
+                        let iso = format!("{year:04}-{month:02}-{day:02}");
+                        if let Ok(valid) = validate_iso_date(&iso) {
+                            return Some((i, y_end, valid));
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_date_with_spec(text: &str, spec: Option<&[PatternItem]>) -> Result<String, String> {
+    let value = text.trim();
+    if let Some(items) = spec {
+        let bytes = value.as_bytes();
+        for (i, byte) in bytes.iter().enumerate() {
+            if byte.is_ascii_digit() {
+                if let Some((_, iso)) = match_date_at(value, i, items) {
+                    return Ok(iso);
+                }
+            }
+        }
+        Err(format!("data inválida para o formato informado: {text:?}"))
+    } else {
+        find_auto_date(value)
+            .map(|(_, _, iso)| iso)
+            .ok_or_else(|| format!("data inválida: {text:?}"))
+    }
+}
+
+fn detect_delimiter(content: &str, candidates: &[char]) -> Option<char> {
+    for line in content.trim_start_matches('\u{feff}').lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let mut counts = vec![0usize; candidates.len()];
+        let mut quoted = false;
+        for ch in line.chars() {
+            if ch == '"' {
+                quoted = !quoted;
+            } else if !quoted {
+                if let Some(idx) = candidates.iter().position(|c| *c == ch) {
+                    counts[idx] += 1;
+                }
+            }
+        }
+        let mut best = 0;
+        let mut best_count = 0;
+        for (idx, count) in counts.into_iter().enumerate() {
+            if count > best_count {
+                best = idx;
+                best_count = count;
+            }
+        }
+        if best_count > 0 {
+            return Some(candidates[best]);
+        }
+    }
+    None
+}
+
+fn type_direction(cell: &str) -> Option<i64> {
+    let value = cell.trim().to_lowercase();
+    if value.is_empty() {
+        return None;
+    }
+    let debit = value == "d"
+        || value == "db"
+        || value == "dr"
+        || value == "debito"
+        || value == "débito"
+        || value == "saida"
+        || value == "saída"
+        || value == "despesa"
+        || value == "expense"
+        || value == "exp"
+        || value.contains("debit")
+        || value.contains("débit");
+    if debit {
+        return Some(-1);
+    }
+    let credit = value == "c"
+        || value == "cr"
+        || value == "credito"
+        || value == "crédito"
+        || value == "entrada"
+        || value == "receita"
+        || value == "income"
+        || value.contains("credit")
+        || value.contains("crédit");
+    credit.then_some(1)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AmountToken {
+    start: usize,
+    end: usize,
+    amount: i64,
+    strong: bool,
+}
+
+fn parse_amount_token_at(text: &str, start: usize, hint: DecimalHint) -> Option<AmountToken> {
+    let bytes = text.as_bytes();
+    if start >= bytes.len() {
+        return None;
+    }
+    let first = bytes[start];
+    if first.is_ascii_digit()
+        && start > 0
+        && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_')
+    {
+        return None;
+    }
+    let mut pos = start;
+    let mut negative = false;
+    let mut strong = false;
+    let mut paren = false;
+    if bytes[pos] == b'(' {
+        paren = true;
+        pos += 1;
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+    }
+    if pos < bytes.len() && (bytes[pos] == b'-' || bytes[pos] == b'+') {
+        negative = bytes[pos] == b'-';
+        strong = true;
+        pos += 1;
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+    }
+    if pos + 1 < bytes.len() && (bytes[pos] == b'R' || bytes[pos] == b'r') && bytes[pos + 1] == b'$'
+    {
+        strong = true;
+        pos += 2;
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+    }
+    if pos < bytes.len() && (bytes[pos] == b'-' || bytes[pos] == b'+') {
+        negative = bytes[pos] == b'-';
+        strong = true;
+        pos += 1;
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+    }
+    if pos >= bytes.len() || !bytes[pos].is_ascii_digit() {
+        return None;
+    }
+    let number_start = pos;
+    while pos < bytes.len() {
+        let c = bytes[pos];
+        if c.is_ascii_digit()
+            || ((c == b'.' || c == b',')
+                && pos + 1 < bytes.len()
+                && bytes[pos + 1].is_ascii_digit())
+        {
+            pos += 1;
+        } else {
+            break;
+        }
+    }
+    let number_text = &text[number_start..pos];
+    if number_text.contains('.') || number_text.contains(',') {
+        strong = true;
+    }
+    if paren {
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos < bytes.len() && bytes[pos] == b')' {
+            pos += 1;
+        } else {
+            return None;
+        }
+        negative = true;
+        strong = true;
+    } else if pos < bytes.len() && bytes[pos] == b')' {
+        return None;
+    }
+    if pos < bytes.len() && (bytes[pos].is_ascii_alphanumeric() || bytes[pos] == b'_') {
+        return None;
+    }
+    let cents = parse_money_text(number_text, hint).ok()?;
+    let amount = if negative { -cents } else { cents };
+    Some(AmountToken {
+        start,
+        end: pos,
+        amount,
+        strong,
+    })
+}
+
+fn find_amount_in_text(body: &str, hint: DecimalHint) -> Option<AmountToken> {
+    let bytes = body.as_bytes();
+    let mut strong = None;
+    let mut plain: Option<AmountToken> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        let could_start = c.is_ascii_digit()
+            || c == b'-'
+            || c == b'+'
+            || c == b'('
+            || ((c == b'R' || c == b'r') && i + 1 < bytes.len() && bytes[i + 1] == b'$');
+        if could_start {
+            if let Some(token) = parse_amount_token_at(body, i, hint) {
+                if token.strong {
+                    if strong.is_none() {
+                        strong = Some(token);
+                    }
+                } else {
+                    plain = Some(token);
+                }
+                i = token.end.max(i + 1);
+                continue;
+            }
+        }
+        i += 1;
+    }
+    strong.or(plain)
+}
+
+fn strip_leading_amount(text: &str, hint: DecimalHint) -> &str {
+    if let Some(token) = parse_amount_token_at(text, 0, hint) {
+        if token.strong {
+            return text[token.end..].trim_start();
+        }
+    }
+    text
 }
 
 // ---------- QIF ----------
@@ -200,8 +840,7 @@ fn parse_qif_amount(text: &str) -> Result<i64, String> {
     if cleaned.trim().is_empty() {
         return Err("valor QIF vazio".into());
     }
-    decimal_to_cents(&cleaned, Rounding::HalfEven)
-        .map_err(|_| format!("valor QIF inválido: {text:?}"))
+    decimal_to_cents(&cleaned).map_err(|_| format!("valor QIF inválido: {text:?}"))
 }
 
 fn flush_qif(
@@ -222,9 +861,14 @@ fn flush_qif(
     } else if !memo.is_empty() && !description.contains(&memo) {
         description = format!("{description} {memo}");
     }
+    let amount = parse_qif_amount(current.get(&'T').map(String::as_str).unwrap_or(""))?;
+    if amount == 0 {
+        current.clear();
+        return Ok(());
+    }
     result.push(ImportedTransaction {
         date: parse_qif_date(current.get(&'D').map(String::as_str).unwrap_or(""))?,
-        amount: parse_qif_amount(current.get(&'T').map(String::as_str).unwrap_or(""))?,
+        amount,
         description,
         memo: String::new(),
         external_id: norm(current.get(&'N').map(String::as_str).unwrap_or("")),
@@ -274,12 +918,7 @@ fn ofx_date(text: &str) -> Result<String, String> {
 }
 
 fn ofx_amount(text: &str) -> Result<i64, String> {
-    let cleaned = text.trim().replace(',', "");
-    if cleaned.is_empty() {
-        return Err("valor OFX vazio".into());
-    }
-    decimal_to_cents(&cleaned, Rounding::HalfEven)
-        .map_err(|_| format!("valor OFX inválido: {text:?}"))
+    parse_money_text(text, DecimalHint::Auto).map_err(|_| format!("valor OFX inválido: {text:?}"))
 }
 
 fn starts_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
@@ -362,9 +1001,13 @@ pub fn parse_ofx(content: &str) -> Result<Vec<ImportedTransaction>, String> {
         if !memo.is_empty() && !description.contains(&memo) {
             description = format!("{description} {memo}");
         }
+        let amount = ofx_amount(amount_raw)?;
+        if amount == 0 {
+            continue;
+        }
         transactions.push(ImportedTransaction {
             date: ofx_date(posted)?,
-            amount: ofx_amount(amount_raw)?,
+            amount,
             description,
             memo: String::new(),
             external_id: norm(ofx_field(block, "FITID").unwrap_or("")),
@@ -374,161 +1017,7 @@ pub fn parse_ofx(content: &str) -> Result<Vec<ImportedTransaction>, String> {
     Ok(transactions)
 }
 
-// ---------- texto colado (banco) ----------
-
-/// Encontra `\d{2}[/.\-]\d{2}[/.\-]\d{4}` e devolve (início, fim).
-fn find_date_pattern(text: &str) -> Option<(usize, usize)> {
-    let b = text.as_bytes();
-    let sep = |c: u8| c == b'/' || c == b'.' || c == b'-';
-    let mut i = 0;
-    while i + 9 < b.len() {
-        if b[i].is_ascii_digit()
-            && b[i + 1].is_ascii_digit()
-            && sep(b[i + 2])
-            && b[i + 3].is_ascii_digit()
-            && b[i + 4].is_ascii_digit()
-            && sep(b[i + 5])
-            && b[i + 6].is_ascii_digit()
-            && b[i + 7].is_ascii_digit()
-            && b[i + 8].is_ascii_digit()
-            && b[i + 9].is_ascii_digit()
-        {
-            return Some((i, i + 10));
-        }
-        i += 1;
-    }
-    None
-}
-
-fn parse_pasted_date(raw: &str) -> Result<String, String> {
-    let parts: Vec<&str> = raw.split(['/', '.', '-']).collect();
-    if parts.len() != 3 {
-        return Err(format!("data do extrato inválida: {raw:?}"));
-    }
-    let mut day = parts[0];
-    let mut month = parts[1];
-    let year = parts[2];
-    let month_num: u32 = month
-        .parse()
-        .map_err(|_| format!("data do extrato inválida: {raw:?}"))?;
-    if !(1..=12).contains(&month_num) {
-        std::mem::swap(&mut day, &mut month);
-    }
-    let iso = format!("{year}-{}-{}", zfill2(month), zfill2(day));
-    validate_iso_date(&iso).map_err(|_| format!("data do extrato inválida: {raw:?}"))
-}
-
-/// Confere se a parte inteira de um valor BR usa agrupamento válido:
-/// `\d+` ou `\d{1,3}(\.\d{3})+`.
-fn valid_br_integer_part(part: &str) -> bool {
-    if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
-        return false;
-    }
-    if !part.contains('.') {
-        return true;
-    }
-    let groups: Vec<&str> = part.split('.').collect();
-    if groups.is_empty()
-        || groups[0].is_empty()
-        || groups[0].len() > 3
-        || !groups[0].bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    groups[1..]
-        .iter()
-        .all(|g| g.len() == 3 && g.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// Primeiro valor BR no texto: `(início, fim, centavos assinados)`.
-/// Equivalente a `(?P<sign>-)?(?:R\$\s*)?(?P<value>\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})`.
-fn find_br_amount(text: &str) -> Option<(usize, usize, i64)> {
-    let b = text.as_bytes();
-    let mut i = 0;
-    while i + 2 < b.len() {
-        if b[i] == b','
-            && b[i + 1].is_ascii_digit()
-            && b[i + 2].is_ascii_digit()
-            && (i + 3 >= b.len() || !b[i + 3].is_ascii_digit())
-        {
-            let mut start = i;
-            while start > 0 && (b[start - 1].is_ascii_digit() || b[start - 1] == b'.') {
-                start -= 1;
-            }
-            if start < i && valid_br_integer_part(&text[start..i]) {
-                let abs = decimal_to_cents(
-                    &format!(
-                        "{},{}{}",
-                        &text[start..i],
-                        b[i + 1] as char,
-                        b[i + 2] as char
-                    )
-                    .replace('.', "")
-                    .replace(',', "."),
-                    Rounding::HalfUp,
-                )
-                .ok()?
-                .abs();
-                let mut token_start = start;
-                let mut sign: i64 = 1;
-                let mut cursor = start;
-                while cursor > 0 && b[cursor - 1] == b' ' {
-                    cursor -= 1;
-                    token_start = cursor;
-                }
-                if cursor >= 2 && starts_with_ignore_ascii_case(&text[cursor - 2..cursor], "R$") {
-                    token_start = cursor - 2;
-                    let before = text[..token_start].trim_end();
-                    if before.ends_with('-') {
-                        sign = -1;
-                        token_start = before.len() - 1;
-                    }
-                } else if cursor > 0 && b[cursor - 1] == b'-' {
-                    sign = -1;
-                    token_start = cursor - 1;
-                }
-                return Some((token_start, i + 3, sign * abs));
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Remove da descrição o saldo subsequente: `^(?:R\$\s*)?\d{1,3}(?:\.\d{3})*,\d{2}\s*`.
-fn strip_leading_balance(text: &str) -> String {
-    let mut cursor = 0;
-    if text.len() >= 2 && starts_with_ignore_ascii_case(&text[..2], "R$") {
-        cursor = 2;
-        while cursor < text.len() && text.as_bytes()[cursor] == b' ' {
-            cursor += 1;
-        }
-    }
-    let b = text.as_bytes();
-    let mut comma = cursor;
-    while comma < b.len() && (b[comma].is_ascii_digit() || b[comma] == b'.') {
-        comma += 1;
-    }
-    if comma > cursor
-        && comma + 2 < b.len()
-        && b[comma] == b','
-        && b[comma + 1].is_ascii_digit()
-        && b[comma + 2].is_ascii_digit()
-        && (comma + 3 >= b.len() || !b[comma + 3].is_ascii_digit())
-    {
-        let integer_part = &text[cursor..comma];
-        if valid_br_integer_part(integer_part)
-            && (integer_part.len() <= 3 || integer_part.contains('.'))
-        {
-            let mut end = comma + 3;
-            while end < b.len() && (b[end] == b' ' || b[end] == b'\t') {
-                end += 1;
-            }
-            return text[end..].trim().to_owned();
-        }
-    }
-    text.to_owned()
-}
+// ---------- texto colado / texto livre ----------
 
 fn is_pasted_header_line(lower: &str) -> bool {
     lower.starts_with("data")
@@ -538,8 +1027,13 @@ fn is_pasted_header_line(lower: &str) -> bool {
         || lower.starts_with("saldo")
 }
 
-pub fn parse_pasted_text(content: &str) -> Result<Vec<ImportedTransaction>, String> {
+fn parse_freeform_text(
+    content: &str,
+    opts: &StatementImportOptions,
+) -> Result<Vec<ImportedTransaction>, String> {
     check_size(content)?;
+    let spec = compile_date_format(&opts.date_format)?;
+    let decimal = parse_decimal_hint(&opts.decimal)?;
     let mut rows = Vec::new();
     for raw_line in content.lines() {
         let line = compact_spaces(raw_line);
@@ -550,22 +1044,33 @@ pub fn parse_pasted_text(content: &str) -> Result<Vec<ImportedTransaction>, Stri
         if is_pasted_header_line(&lower) {
             continue;
         }
-        let Some((date_start, date_end)) = find_date_pattern(&line) else {
+        let Some((_, date_end, date)) = find_date_with_spec(&line, spec.as_deref()) else {
             continue;
         };
-        let date = parse_pasted_date(&line[date_start..date_end])?;
         let body = line[date_end..].trim();
-        let Some((amount_start, amount_end, amount)) = find_br_amount(body) else {
-            continue;
-        };
-        let before = norm(body[..amount_start].trim().trim_end_matches('-').trim());
-        let after = norm(&strip_leading_balance(body[amount_end..].trim()));
-        if before.is_empty() {
+        if body.is_empty() {
             continue;
         }
-        let mut description = before;
-        if !after.is_empty() && !description.contains(&after) {
-            description = format!("{description} {after}").trim().to_owned();
+        let Some(token) = find_amount_in_text(body, decimal) else {
+            continue;
+        };
+        let mut description = norm(body[..token.start].trim());
+        let after_text = strip_leading_amount(body[token.end..].trim_start(), decimal);
+        let after = norm(after_text.trim());
+        if description.is_empty() {
+            description = after;
+        } else if !after.is_empty() && !description.contains(&after) {
+            description = norm(&format!("{description} {after}"));
+        }
+        if description.is_empty() {
+            continue;
+        }
+        let mut amount = token.amount;
+        if opts.invert_sign {
+            amount = -amount;
+        }
+        if amount == 0 {
+            continue;
         }
         rows.push(ImportedTransaction {
             date,
@@ -578,6 +1083,27 @@ pub fn parse_pasted_text(content: &str) -> Result<Vec<ImportedTransaction>, Stri
         return Err("formato de texto colado não reconhecido".into());
     }
     Ok(rows)
+}
+
+fn find_date_with_spec(line: &str, spec: Option<&[PatternItem]>) -> Option<(usize, usize, String)> {
+    match spec {
+        None => find_auto_date(line),
+        Some(items) => {
+            let bytes = line.as_bytes();
+            for (i, byte) in bytes.iter().enumerate() {
+                if byte.is_ascii_digit() {
+                    if let Some((end, iso)) = match_date_at(line, i, items) {
+                        return Some((i, end, iso));
+                    }
+                }
+            }
+            None
+        }
+    }
+}
+
+pub fn parse_pasted_text(content: &str) -> Result<Vec<ImportedTransaction>, String> {
+    parse_freeform_text(content, &StatementImportOptions::default())
 }
 
 // ---------- CSV ----------
@@ -627,177 +1153,127 @@ fn csv_rows(content: &str, delimiter: char) -> Vec<Vec<String>> {
     rows
 }
 
-/// Equivalente a `re.search(r"\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}", value)`.
-fn find_csv_date_span(value: &str) -> Option<(usize, usize)> {
-    let b = value.as_bytes();
-    let sep = |c: u8| c == b'/' || c == b'.' || c == b'-';
-    let mut i = 0;
-    while i < b.len() {
-        if b[i].is_ascii_digit() {
-            let mut p = i;
-            while p < b.len() && b[p].is_ascii_digit() && p - i < 2 {
-                p += 1;
-            }
-            if p < b.len() && sep(b[p]) {
-                let s2 = p + 1;
-                let mut q = s2;
-                while q < b.len() && b[q].is_ascii_digit() && q - s2 < 2 {
-                    q += 1;
-                }
-                if q > s2 && q < b.len() && sep(b[q]) {
-                    let s3 = q + 1;
-                    let mut r = s3;
-                    while r < b.len() && b[r].is_ascii_digit() && r - s3 < 4 {
-                        r += 1;
-                    }
-                    if r - s3 >= 2 {
-                        return Some((i, r));
-                    }
-                }
-            }
+fn header_cell(cell: &str) -> String {
+    cell.trim().to_lowercase()
+}
+
+fn is_date_header(cell: &str) -> bool {
+    let h = header_cell(cell);
+    h.contains("data") || h.contains("date") || h == "dt" || h == "dia"
+}
+
+fn is_amount_header(cell: &str) -> bool {
+    let h = header_cell(cell);
+    h.contains("valor")
+        || h.contains("value")
+        || h.contains("amount")
+        || h.contains("montante")
+        || h.contains("quantia")
+        || h == "vlr"
+}
+
+fn is_description_header(cell: &str) -> bool {
+    let h = header_cell(cell);
+    h.contains("desc")
+        || h.contains("hist")
+        || h.contains("detalhe")
+        || h.contains("detail")
+        || h.contains("lanç")
+        || h.contains("lanc")
+        || h.contains("estabelec")
+        || h.contains("títul")
+        || h.contains("titul")
+        || h.contains("memo")
+        || h.contains("nome")
+        || h.contains("razão")
+        || h.contains("razao")
+        || h.contains("merchant")
+}
+
+fn is_detail_header(cell: &str) -> bool {
+    let h = header_cell(cell);
+    h.contains("detalhe") || h.contains("detail") || h.contains("memo")
+}
+
+fn is_type_header(cell: &str) -> bool {
+    let h = header_cell(cell);
+    h == "tipo" || h == "type" || h.contains("natureza") || h == "d/c" || h == "dc"
+}
+
+fn is_balance_header(cell: &str) -> bool {
+    let h = header_cell(cell);
+    h == "saldo" || h == "balance" || h.contains("saldo") || h.contains("balance") || h == "total"
+}
+
+fn find_header_row(rows: &[Vec<String>]) -> Option<usize> {
+    for (idx, row) in rows.iter().enumerate().take(20) {
+        if row
+            .iter()
+            .any(|cell| parse_date_with_spec(cell, None).is_ok())
+        {
+            continue;
         }
-        i += 1;
+        let has_date = row.iter().any(|c| is_date_header(c));
+        let has_amount = row.iter().any(|c| is_amount_header(c));
+        let has_desc = row.iter().any(|c| is_description_header(c));
+        let has_type = row.iter().any(|c| is_type_header(c));
+        if (has_date && (has_amount || has_desc))
+            || (has_desc && has_amount)
+            || (has_type && (has_date || has_amount))
+        {
+            return Some(idx);
+        }
     }
     None
 }
 
-fn parse_csv_date(text: &str) -> Result<String, String> {
-    let value = text.trim();
-    if value.len() >= 10
-        && value.as_bytes()[..4].iter().all(u8::is_ascii_digit)
-        && value.as_bytes()[4] == b'-'
-        && value.as_bytes()[5..7].iter().all(u8::is_ascii_digit)
-        && value.as_bytes()[7] == b'-'
-        && value.as_bytes()[8..10].iter().all(u8::is_ascii_digit)
-    {
-        return validate_iso_date(&value[..10]).map_err(|_| format!("data CSV inválida: {text:?}"));
-    }
-    let Some((start, end)) = find_csv_date_span(value) else {
-        return Err(format!("data CSV inválida: {text:?}"));
-    };
-    let parts: Vec<&str> = value[start..end].split(['/', '.', '-']).collect();
-    if parts.len() != 3 {
-        return Err(format!("data CSV inválida: {text:?}"));
-    }
-    let mut day = parts[0].to_owned();
-    let mut month = parts[1].to_owned();
-    let year = if parts[2].len() == 2 {
-        let y: u32 = parts[2]
-            .parse()
-            .map_err(|_| format!("data CSV inválida: {text:?}"))?;
-        if y > 50 {
-            format!("19{}", parts[2])
-        } else {
-            format!("20{}", parts[2])
-        }
-    } else {
-        parts[2].to_owned()
-    };
-    let month_num: u32 = month
-        .parse()
-        .map_err(|_| format!("data CSV inválida: {text:?}"))?;
-    if !(1..=12).contains(&month_num) {
-        std::mem::swap(&mut day, &mut month);
-    }
-    let iso = format!("{year}-{}-{}", zfill2(&month), zfill2(&day));
-    validate_iso_date(&iso).map_err(|_| format!("data CSV inválida: {text:?}"))
-}
-
-fn parse_csv_amount(text: &str) -> Result<i64, String> {
-    let mut value = text
-        .trim()
-        .replace("R$", "")
-        .replace([' ', '\u{00a0}'], "");
-    if value.is_empty() {
-        return Err("valor CSV vazio".into());
-    }
-    let negative = value.starts_with('-') || value.starts_with('(');
-    value = value
-        .trim_matches(|c| c == '(' || c == ')')
-        .trim_start_matches(['+', '-'])
-        .to_owned();
-    if value.contains(',') {
-        value = value.replace('.', "").replace(',', ".");
-    }
-    let cents = decimal_to_cents(&value, Rounding::HalfEven)
-        .map_err(|_| format!("valor monetário inválido: {text:?}"))?;
-    Ok(if negative { -cents } else { cents })
-}
-
-fn find_csv_date_cell(cell: &str) -> bool {
-    find_csv_date_span(cell).is_some()
-}
-
-pub fn parse_csv(content: &str) -> Result<Vec<ImportedTransaction>, String> {
-    let content = content.trim_start_matches('\u{feff}');
-    let first = content
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .ok_or("conteúdo CSV vazio")?;
-    let delimiter = if first.contains(';') {
-        ';'
-    } else if first.contains(',') {
-        ','
-    } else {
-        ';'
-    };
+fn parse_tabular(
+    content: &str,
+    opts: &StatementImportOptions,
+    delimiter: char,
+    kind: &str,
+) -> Result<Vec<ImportedTransaction>, String> {
     let rows = csv_rows(content, delimiter);
     if rows.is_empty() {
-        return Err("conteúdo CSV vazio".into());
+        return Err(format!("conteúdo {kind} vazio"));
     }
-
-    // Ignora linhas de preâmbulo até encontrar o cabeçalho real.
-    let mut header_row_index = 0;
-    for (idx, row) in rows.iter().enumerate() {
-        let joined = row
-            .iter()
-            .map(|cell| cell.trim().to_lowercase())
-            .collect::<Vec<_>>()
-            .join(" ");
-        if joined.contains("data")
-            && (joined.contains("valor") || joined.contains("value") || joined.contains("amount"))
-        {
-            header_row_index = idx;
-            break;
-        }
-    }
-    let header = rows[header_row_index]
-        .iter()
-        .map(|cell| cell.trim().to_lowercase())
-        .collect::<Vec<_>>();
-    let has_header = !header.first().is_some_and(|cell| find_csv_date_cell(cell));
-
-    let (mut date_idx, mut desc_idx, detail_idx, mut amount_idx, start) = if has_header {
-        (
-            header
-                .iter()
-                .position(|h| h.contains("data") || h.contains("date")),
-            header.iter().position(|h| {
-                h.contains("desc")
-                    || h.contains("hist")
-                    || h.contains("detalhe")
-                    || h.contains("detail")
-            }),
-            header
-                .iter()
-                .position(|h| h.contains("detalhe") || h.contains("detail") || h.contains("memo")),
-            header
-                .iter()
-                .position(|h| h.contains("valor") || h.contains("amount") || h.contains("value")),
-            header_row_index + 1,
-        )
-    } else {
-        (Some(0), Some(1), None, Some(2), 0)
+    let date_spec = compile_date_format(&opts.date_format)?;
+    let decimal = parse_decimal_hint(&opts.decimal)?;
+    let header_found = find_header_row(&rows);
+    let (has_header, header_idx) = match opts.has_header {
+        Some(false) => (false, 0),
+        Some(true) => (true, header_found.unwrap_or(0)),
+        None => (header_found.is_some(), header_found.unwrap_or(0)),
     };
+    let start = if has_header { header_idx + 1 } else { 0 };
+    let header = has_header.then(|| &rows[header_idx]);
+
+    let mut date_idx = header.and_then(|row| row.iter().position(|c| is_date_header(c)));
+    let mut amount_idx = header.and_then(|row| row.iter().position(|c| is_amount_header(c)));
+    let mut desc_idx = header.and_then(|row| row.iter().position(|c| is_description_header(c)));
+    let mut detail_idx = header.and_then(|row| row.iter().position(|c| is_detail_header(c)));
+    let mut type_idx = header.and_then(|row| row.iter().position(|c| is_type_header(c)));
+
+    if let Some(column) = opts.date_column {
+        date_idx = Some(column);
+    }
+    if let Some(column) = opts.amount_column {
+        amount_idx = Some(column);
+    }
+    if let Some(column) = opts.description_column {
+        desc_idx = Some(column);
+    }
+    if let Some(column) = opts.type_column {
+        type_idx = Some(column);
+    }
 
     if date_idx.is_none() || amount_idx.is_none() {
-        let sample = rows.get(start).or_else(|| rows.get(1));
-        if let Some(sample_row) = sample {
-            for (i, cell) in sample_row.iter().enumerate() {
-                if date_idx.is_none() && find_csv_date_cell(cell) {
+        if let Some(sample) = rows.get(start).or_else(|| rows.get(start + 1)) {
+            for (i, cell) in sample.iter().enumerate() {
+                if date_idx.is_none() && parse_date_with_spec(cell, date_spec.as_deref()).is_ok() {
                     date_idx = Some(i);
                 }
-                if amount_idx.is_none() && parse_csv_amount(cell).is_ok() {
+                if amount_idx.is_none() && parse_money_text(cell, decimal).is_ok() {
                     amount_idx = Some(i);
                 }
             }
@@ -808,13 +1284,23 @@ pub fn parse_csv(content: &str) -> Result<Vec<ImportedTransaction>, String> {
         if amount_idx.is_none() {
             amount_idx = Some(if rows[0].len() >= 5 { 3 } else { 2 });
         }
-        if desc_idx.is_none() {
-            desc_idx = Some(if amount_idx != Some(1) { 1 } else { 0 });
-        }
     }
-    let (Some(date_idx), Some(amount_idx)) = (date_idx, amount_idx) else {
-        return Err("colunas de data/valor não encontradas no CSV".into());
-    };
+    let (date_idx, amount_idx) = (date_idx.unwrap_or(0), amount_idx.unwrap_or(2));
+    if desc_idx.is_none() {
+        let header_cols = header.cloned().unwrap_or_default();
+        let max_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+        desc_idx = (0..max_cols).find(|i| {
+            *i != date_idx
+                && *i != amount_idx
+                && Some(*i) != type_idx
+                && !header_cols
+                    .get(*i)
+                    .is_some_and(|cell| is_balance_header(cell))
+        });
+    }
+    if detail_idx == desc_idx {
+        detail_idx = None;
+    }
 
     let mut result = Vec::new();
     for raw in rows.iter().skip(start) {
@@ -825,12 +1311,24 @@ pub fn parse_csv(content: &str) -> Result<Vec<ImportedTransaction>, String> {
         if date_text.is_empty() {
             continue;
         }
-        let Ok(date_iso) = parse_csv_date(date_text) else {
+        let Ok(date_iso) = parse_date_with_spec(date_text, date_spec.as_deref()) else {
             continue;
         };
-        let Ok(amount) = parse_csv_amount(&raw[amount_idx]) else {
+        let Ok(raw_amount) = parse_money_text(&raw[amount_idx], decimal) else {
             continue;
         };
+        if raw_amount == 0 {
+            continue;
+        }
+        let mut amount = raw_amount;
+        let direction = type_idx
+            .and_then(|i| raw.get(i))
+            .and_then(|cell| type_direction(cell));
+        if let Some(dir) = direction {
+            amount = amount.abs() * dir;
+        } else if opts.invert_sign {
+            amount = -amount;
+        }
         if amount == 0 {
             continue;
         }
@@ -839,9 +1337,13 @@ pub fn parse_csv(content: &str) -> Result<Vec<ImportedTransaction>, String> {
             .map(|cell| cell.trim())
             .unwrap_or("")
             .to_owned();
-        if let Some(detail) = detail_idx.and_then(|i| raw.get(i)).map(|c| c.trim()) {
+        if let Some(detail) = detail_idx.and_then(|i| raw.get(i)).map(|cell| cell.trim()) {
             if !detail.is_empty() && !description.contains(detail) {
-                description = format!("{description} {detail}").trim().to_owned();
+                if description.is_empty() {
+                    description = detail.to_owned();
+                } else {
+                    description = format!("{description} {detail}");
+                }
             }
         }
         if description.is_empty() {
@@ -855,15 +1357,78 @@ pub fn parse_csv(content: &str) -> Result<Vec<ImportedTransaction>, String> {
         });
     }
     if result.is_empty() {
-        return Err("formato CSV não reconhecido".into());
+        return Err(format!("formato {kind} não reconhecido"));
     }
     Ok(result)
 }
 
+fn parse_csv_with_options(
+    content: &str,
+    opts: &StatementImportOptions,
+) -> Result<Vec<ImportedTransaction>, String> {
+    check_size(content)?;
+    let explicit = parse_delimiter_option(&opts.delimiter)?;
+    let delimiter = explicit
+        .or_else(|| detect_delimiter(content, &[';', ',', '\t', '|']))
+        .unwrap_or(';');
+    parse_tabular(content, opts, delimiter, "CSV")
+}
+
+pub fn parse_csv(content: &str) -> Result<Vec<ImportedTransaction>, String> {
+    parse_csv_with_options(content, &StatementImportOptions::default())
+}
+
+fn parse_text_with_options(
+    content: &str,
+    opts: &StatementImportOptions,
+) -> Result<Vec<ImportedTransaction>, String> {
+    check_size(content)?;
+    let explicit = parse_delimiter_option(&opts.delimiter)?;
+    let has_columns = opts.date_column.is_some()
+        || opts.description_column.is_some()
+        || opts.amount_column.is_some()
+        || opts.type_column.is_some();
+    if let Some(delimiter) = explicit {
+        return parse_tabular(content, opts, delimiter, "texto");
+    }
+    if let Some(delimiter) = detect_delimiter(content, &[';', '\t', '|']) {
+        return parse_tabular(content, opts, delimiter, "texto");
+    }
+    if has_columns {
+        return parse_tabular(content, opts, ';', "texto");
+    }
+    parse_freeform_text(content, opts)
+}
+
 // ---------- despacho ----------
 
-pub fn parse_statement(content: &str, filename: &str) -> Result<Vec<ImportedTransaction>, String> {
+fn normalize_statement_format(format: &str) -> Result<&'static str, String> {
+    match format.trim().to_lowercase().as_str() {
+        "" | "auto" | "automático" | "automatico" => Ok("auto"),
+        "csv" => Ok("csv"),
+        "ofx" | "qfx" => Ok("ofx"),
+        "qif" => Ok("qif"),
+        "text" | "txt" | "texto" => Ok("text"),
+        _ => Err(format!(
+            "Formato inválido: {format:?}. Use automático, texto, CSV, OFX ou QIF."
+        )),
+    }
+}
+
+pub fn parse_statement_with_options(
+    content: &str,
+    filename: &str,
+    options: &StatementImportOptions,
+) -> Result<Vec<ImportedTransaction>, String> {
     check_size(content)?;
+    let format = normalize_statement_format(&options.format)?;
+    match format {
+        "text" => return parse_text_with_options(content, options),
+        "csv" => return parse_csv_with_options(content, options),
+        "ofx" => return parse_ofx(content),
+        "qif" => return parse_qif(content),
+        _ => {}
+    }
     let head = content.chars().take(200).collect::<String>().to_uppercase();
     let lower_name = filename.to_lowercase();
     let first_line = content.lines().find(|line| !line.trim().is_empty());
@@ -877,13 +1442,27 @@ pub fn parse_statement(content: &str, filename: &str) -> Result<Vec<ImportedTran
     if head.contains("!TYPE:") || lower_name.ends_with(".qif") {
         return parse_qif(content);
     }
-    if lower_name.ends_with(".csv") || first_line.is_some_and(|line| line.contains(';')) {
-        return parse_csv(content);
+    if lower_name.ends_with(".csv") {
+        return parse_csv_with_options(content, options);
     }
-    if find_date_pattern(content).is_some() {
-        return parse_pasted_text(content);
+    let has_columns = options.date_column.is_some()
+        || options.description_column.is_some()
+        || options.amount_column.is_some()
+        || options.type_column.is_some();
+    if parse_delimiter_option(&options.delimiter)?.is_some() || has_columns {
+        return parse_text_with_options(content, options);
     }
-    Err("formato não reconhecido (esperado QIF, OFX, CSV ou texto colado)".into())
+    if first_line
+        .is_some_and(|line| line.contains(';') || line.contains('\t') || line.contains('|'))
+    {
+        return parse_text_with_options(content, options);
+    }
+    parse_freeform_text(content, options)
+        .map_err(|_| "formato não reconhecido (esperado QIF, OFX, CSV ou texto colado)".into())
+}
+
+pub fn parse_statement(content: &str, filename: &str) -> Result<Vec<ImportedTransaction>, String> {
+    parse_statement_with_options(content, filename, &StatementImportOptions::default())
 }
 
 #[cfg(test)]

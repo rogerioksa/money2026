@@ -13,6 +13,7 @@ import {
   saveCategory,
   setCategoryActive,
 } from "../../services/catalog";
+import { useRegisterNew } from "../../app/ShortcutsContext";
 import { useCatalog } from "../useCatalog";
 import { CategoryForm } from "./CategoryForm";
 
@@ -41,6 +42,10 @@ export function CategoriesPage() {
     catalog.clearFeedback();
     setEditor({ item, parent });
   }
+  useRegisterNew(
+    () => edit(null),
+    Boolean(catalog.items) && !catalog.busy && editor === null,
+  );
   async function save(input: CategoryInput) {
     if (await catalog.mutate(() => saveCategory(input), "Categoria salva."))
       setEditor(null);

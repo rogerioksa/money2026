@@ -143,6 +143,54 @@ it("reads QIF files with UTF-8 fallback to Windows-1252 and passes the filename"
   );
 });
 
+it("passes custom text format options to previewStatement", async () => {
+  render(<ImportPage />);
+  await screen.findByRole("option", { name: "Banco" });
+  fireEvent.change(screen.getByLabelText("Formato do arquivo ou texto"), {
+    target: { value: "text" },
+  });
+  fireEvent.change(screen.getByLabelText("Separador de colunas"), {
+    target: { value: ";" },
+  });
+  fireEvent.change(screen.getByLabelText("Formato da data"), {
+    target: { value: "DD/MM/AAAA" },
+  });
+  fireEvent.change(screen.getByLabelText("Separador decimal"), {
+    target: { value: "," },
+  });
+  fireEvent.change(screen.getByLabelText("Ordem das colunas"), {
+    target: { value: "date-desc-amount" },
+  });
+  fireEvent.change(screen.getByLabelText("Primeira linha"), {
+    target: { value: "no" },
+  });
+  fireEvent.change(screen.getByLabelText("Sinal dos valores"), {
+    target: { value: "invert" },
+  });
+  fireEvent.change(screen.getByLabelText("Ou cole o extrato aqui"), {
+    target: { value: "Data; Descrição; Valor\n15/03/2026; Padaria; 25,90" },
+  });
+  fireEvent.click(screen.getByText("Pré-visualizar"));
+  await waitFor(() =>
+    expect(imports.previewStatement).toHaveBeenCalledWith(
+      "DATA; DESCRIÇÃO; VALOR\n15/03/2026; PADARIA; 25,90",
+      "extrato-colado.txt",
+      1,
+      {
+        format: "text",
+        delimiter: ";",
+        dateFormat: "DD/MM/AAAA",
+        decimal: ",",
+        dateColumn: 0,
+        descriptionColumn: 1,
+        amountColumn: 2,
+        hasHeader: false,
+        invertSign: true,
+      },
+    ),
+  );
+});
+
 it("gives pasted text priority over a previously selected file and renders descriptions as text", async () => {
   vi.mocked(imports.previewStatement).mockResolvedValue({
     count: 1,

@@ -1,26 +1,27 @@
 import { Editor } from "../components/Editor";
+import {
+  FIXED_SHORTCUTS,
+  SHORTCUT_ACTIONS,
+  useShortcutBindings,
+} from "./shortcuts";
 
-export const SHORTCUTS: Array<{ keys: string; description: string }> = [
-  { keys: "Ctrl+K", description: "Abrir busca e navegação" },
-  { keys: "Alt+1", description: "Ir para Início" },
-  { keys: "Alt+2", description: "Ir para Transações" },
-  { keys: "Alt+3", description: "Ir para Contas" },
-  { keys: "Alt+4", description: "Ir para Cartões" },
-  { keys: "Alt+5", description: "Ir para Categorias" },
-  { keys: "Alt+6", description: "Ir para Orçamento" },
-  { keys: "Alt+7", description: "Ir para Recorrências" },
-  { keys: "Alt+8", description: "Ir para Metas" },
-  { keys: "Alt+9", description: "Ir para Relatórios" },
-  { keys: "Alt+0", description: "Ir para Configurações" },
-  { keys: "Alt+N", description: "Novo lançamento (Transações)" },
-  { keys: "F1", description: "Mostrar/ocultar atalhos de teclado" },
-  { keys: "Esc", description: "Fechar diálogo/painel" },
-  { keys: "Tab / Shift+Tab", description: "Mover foco entre campos e botões" },
-  { keys: "Enter", description: "Ativar botão / confirmar formulário" },
-  { keys: "Setas ↑ ↓", description: "Navegar na lista de comandos" },
-];
-
-export function KeyboardShortcuts({ onClose }: { onClose: () => void }) {
+export function KeyboardShortcuts({
+  onClose,
+  onCustomize,
+}: {
+  onClose: () => void;
+  onCustomize?: () => void;
+}) {
+  const bindings = useShortcutBindings();
+  const editable = SHORTCUT_ACTIONS.filter(
+    (action) => (bindings[action.id] ?? "") !== "",
+  ).map((action) => ({
+    keys: bindings[action.id],
+    description: action.description
+      ? `${action.label} — ${action.description}`
+      : action.label,
+  }));
+  const rows = [...editable, ...FIXED_SHORTCUTS];
   return (
     <Editor
       title="Atalhos de teclado"
@@ -31,13 +32,29 @@ export function KeyboardShortcuts({ onClose }: { onClose: () => void }) {
     >
       <p className="field-help">
         Use estes atalhos para navegar e cadastrar sem mouse. Atalhos globais
-        não funcionam enquanto um campo de texto está recebendo digitação.
+        não funcionam enquanto um campo de texto está recebendo digitação, com
+        exceção de Ctrl+N, Ctrl+K e F1.
       </p>
+      {onCustomize && (
+        <div className="shortcut-actions-bar">
+          <button
+            className="action primary"
+            type="button"
+            onClick={onCustomize}
+          >
+            Personalizar atalhos
+          </button>
+        </div>
+      )}
       <div className="shortcuts-list" role="list" aria-label="Lista de atalhos">
-        {SHORTCUTS.map((s) => (
-          <div className="shortcuts-row" role="listitem" key={s.keys}>
-            <kbd>{s.keys}</kbd>
-            <span>{s.description}</span>
+        {rows.map((row) => (
+          <div
+            className="shortcuts-row"
+            role="listitem"
+            key={`${row.keys}-${row.description}`}
+          >
+            <kbd>{row.keys}</kbd>
+            <span>{row.description}</span>
           </div>
         ))}
       </div>

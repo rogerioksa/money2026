@@ -14,6 +14,7 @@ import {
   saveAccount,
   setAccountActive,
 } from "../../services/catalog";
+import { useRegisterNew } from "../../app/ShortcutsContext";
 import { useCatalog } from "../useCatalog";
 import { AccountForm } from "./AccountForm";
 
@@ -54,6 +55,10 @@ export function AccountsPage({
     catalog.clearFeedback();
     setEditing(account);
   }
+  useRegisterNew(
+    () => edit(null),
+    Boolean(catalog.items) && !catalog.busy && editing === undefined,
+  );
   async function save(input: AccountInput) {
     if (await catalog.mutate(() => saveAccount(input), "Conta salva."))
       setEditing(undefined);

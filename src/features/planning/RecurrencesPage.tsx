@@ -1,6 +1,7 @@
 import { Badge } from "../../components/Surface";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import { useFormatting } from "../../app/SettingsContext";
+import { useRegisterNew } from "../../app/ShortcutsContext";
 import { Editor } from "../../components/Editor";
 import { localDate } from "../../domain/transactions";
 import {
@@ -41,6 +42,13 @@ export function RecurrencesPage({
   }, [initialId, catalog.items]);
   const [editing, setEditing] = useState<Recurrence | null | undefined>(),
     [ending, setEnding] = useState<Recurrence | null>(null);
+  useRegisterNew(
+    () => {
+      catalog.clearFeedback();
+      setEditing(null);
+    },
+    !catalog.busy && editing === undefined,
+  );
   return (
     <section aria-label="Receitas e despesas recorrentes">
       <p className="intro">

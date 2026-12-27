@@ -2,6 +2,7 @@ import { Badge } from "../../components/Surface";
 import { remainingMoney, wholePercent } from "../../domain/money";
 import { useState, type FormEvent } from "react";
 import { useFormatting } from "../../app/SettingsContext";
+import { useRegisterNew } from "../../app/ShortcutsContext";
 import { Editor } from "../../components/Editor";
 import { localDate } from "../../domain/transactions";
 import { barPercent } from "../../domain/dashboard";
@@ -37,6 +38,13 @@ export function GoalsPage() {
     setAmount(goal ? moneyInput(goal.targetAmount) : "");
     setDate(goal?.targetDate ?? "");
   }
+  useRegisterNew(
+    () => edit(null),
+    !catalog.busy &&
+      editing === undefined &&
+      contributing === null &&
+      removing === null,
+  );
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError("");

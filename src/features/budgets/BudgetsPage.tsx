@@ -7,6 +7,7 @@ import {
   type FormEvent,
 } from "react";
 import { useFormatting } from "../../app/SettingsContext";
+import { useRegisterNew } from "../../app/ShortcutsContext";
 import { financialMonth } from "../../domain/settings";
 import { localDate } from "../../domain/transactions";
 import { categoryPath, type Category } from "../../domain/catalog";
@@ -129,6 +130,10 @@ function BudgetList({
     setCategoryId(budget ? String(budget.categoryId) : "");
     setLimit(budget ? moneyInput(budget.limitAmount) : "");
   }
+  useRegisterNew(
+    () => edit(null),
+    !catalog.busy && !categoryError && editing === undefined,
+  );
   async function save(e: FormEvent) {
     e.preventDefault();
     setFormError("");

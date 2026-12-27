@@ -7,6 +7,8 @@ import {
 import { useSettings } from "../../app/SettingsContext";
 import { useProfile } from "../../app/AuthGate";
 import { authChangePassword, createProfile } from "../../services/auth";
+import { resetShortcuts } from "../../app/shortcuts";
+import { ShortcutCustomizer } from "../../app/ShortcutCustomizer";
 import type { Settings } from "../../domain/settings";
 export function SettingsPage() {
   const { settings, save } = useSettings();
@@ -23,6 +25,7 @@ export function SettingsPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
   const [update, setUpdate] = useState<UpdateState>({ status: "idle" });
+  const [customizingShortcuts, setCustomizingShortcuts] = useState(false);
   const pending = useRef(false);
   useEffect(() => {
     // A troca global de tema não descarta as outras preferências em edição.
@@ -332,6 +335,38 @@ export function SettingsPage() {
         </fieldset>
 
         <fieldset>
+          <legend>Atalhos de teclado</legend>
+          <p className="field-help">
+            Personalize os atalhos globais e de navegação. Os padrões usam
+            Ctrl+N para novo item da tela (nova transação, conta, categoria
+            etc.), Ctrl+S para salvar o formulário aberto ou as preferências,
+            Ctrl+K para busca e navegação e F1 para a lista de atalhos.
+          </p>
+          <div className="storage-gate-actions">
+            <button
+              className="action primary"
+              type="button"
+              onClick={() => setCustomizingShortcuts(true)}
+              disabled={busy}
+            >
+              Personalizar atalhos
+            </button>
+            <button
+              className="action"
+              type="button"
+              onClick={() => {
+                resetShortcuts();
+                setError("");
+                setNotice("Atalhos padrão restaurados.");
+              }}
+              disabled={busy}
+            >
+              Restaurar atalhos padrão
+            </button>
+          </div>
+        </fieldset>
+
+        <fieldset>
           <legend>Atualizações</legend>
           <p className="field-help">
             Verifica no GitHub se existe uma versão mais recente do Money26.
@@ -377,6 +412,9 @@ export function SettingsPage() {
           )}
         </fieldset>
       </div>
+      {customizingShortcuts && (
+        <ShortcutCustomizer onClose={() => setCustomizingShortcuts(false)} />
+      )}
     </section>
   );
 }
