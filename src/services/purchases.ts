@@ -4,6 +4,7 @@ import type {
   PurchaseInput,
   PurchasePage,
   InvoicePage,
+  InvoiceOption,
   InvoiceDetail,
 } from "../domain/purchases";
 function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
@@ -49,6 +50,8 @@ export const queryPurchases = (cardId: number, page: number) =>
   call<PurchasePage>("query_purchases", { cardId, page });
 export const queryInvoices = (cardId: number, today: string, page: number) =>
   call<InvoicePage>("query_invoices", { cardId, today, page });
+export const listInvoiceOptions = () =>
+  call<InvoiceOption[]>("list_invoice_options", {});
 export const invoiceDetail = (id: number, today: string) =>
   call<InvoiceDetail>("invoice_detail", { id, today });
 export function saveInvoiceEvent(p: InvoiceEventInput) {

@@ -724,6 +724,13 @@ pub async fn query_invoices(
     with_database(database, move |db| db.invoices(card_id, &today, page)).await
 }
 #[tauri::command]
+pub async fn list_invoice_options(
+    database: State<'_, SharedDatabase>,
+) -> Result<Vec<crate::persistence::purchases::InvoiceOption>, String> {
+    with_database(database, |db| db.invoice_options()).await
+}
+
+#[tauri::command]
 pub async fn invoice_detail(
     database: State<'_, SharedDatabase>,
     id: i64,

@@ -41,6 +41,15 @@ export interface InvoicePage {
   committed: string;
   available: string;
 }
+export interface InvoiceOption {
+  id: number;
+  cardId: number;
+  cardName: string;
+  cardActive: boolean;
+  month: string;
+  dueDate: string;
+  remaining: string;
+}
 export interface InvoiceDetail {
   events: InvoiceEvent[];
   invoice: Invoice;

@@ -17,6 +17,7 @@ export interface Movement {
   date: string;
   accountId: number;
   destinationAccountId: number | null;
+  destinationInvoiceId?: number | null;
   categoryId: number | null;
   status: keyof typeof movementStatuses;
   notes: string | null;

@@ -59,6 +59,21 @@ export function CardImportPage() {
     [error, setError] = useState(""),
     [success, setSuccess] = useState("");
   const lock = useRef(false);
+  const selectAllRef = useRef<HTMLInputElement>(null);
+  const selectableIndexes =
+    preview?.rows.flatMap((r, i) =>
+      !r.error && !r.alreadyImported ? [i] : [],
+    ) ?? [];
+  const selectedSelectable = selectableIndexes.filter((i) => selected.has(i));
+  const allSelectableSelected =
+    selectableIndexes.length > 0 &&
+    selectedSelectable.length === selectableIndexes.length;
+  const someSelectableSelected =
+    selectedSelectable.length > 0 && !allSelectableSelected;
+  useEffect(() => {
+    if (selectAllRef.current)
+      selectAllRef.current.indeterminate = someSelectableSelected;
+  }, [someSelectableSelected]);
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -322,7 +337,25 @@ export function CardImportPage() {
             <table>
               <thead>
                 <tr>
-                  <th>Importar</th>
+                  <th>
+                    <input
+                      ref={selectAllRef}
+                      type="checkbox"
+                      aria-label="Selecionar todas as compras importáveis"
+                      disabled={busy || !selectableIndexes.length}
+                      checked={allSelectableSelected}
+                      onChange={(e) =>
+                        setSelected((old) => {
+                          const next = new Set(old);
+                          if (e.target.checked)
+                            selectableIndexes.forEach((i) => next.add(i));
+                          else selectableIndexes.forEach((i) => next.delete(i));
+                          return next;
+                        })
+                      }
+                    />{" "}
+                    Importar
+                  </th>
                   <th>Registro</th>
                   <th>Compra</th>
                   <th>Valor integral / parcelas</th>
@@ -342,6 +375,11 @@ export function CardImportPage() {
                           <input
                             type="checkbox"
                             aria-label={`Importar compra ${r.row.line}`}
+                            title={
+                              r.alreadyImported
+                                ? "FITID já importado"
+                                : (r.error ?? "Selecionar para importar")
+                            }
                             disabled={busy || !!r.error || r.alreadyImported}
                             checked={selected.has(i)}
                             onChange={(e) =>

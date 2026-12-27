@@ -50,6 +50,7 @@ pub fn run() {
             commands::cancel_purchase,
             commands::query_purchases,
             commands::query_invoices,
+            commands::list_invoice_options,
             commands::invoice_detail,
             commands::save_invoice_event,
             commands::void_invoice_event,

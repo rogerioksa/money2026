@@ -148,6 +148,71 @@ it("bloqueia compra ambígua e exige revisão e reconhecimento de duplicatas, ma
   await screen.findByText(/1 compras importadas/);
   expect(vi.mocked(service.commitCardImport).mock.calls[1]).toEqual(args);
 });
+it("seleciona e limpa todas as compras importáveis pelo checkbox do cabeçalho", async () => {
+  const reviewedRow = (line: number, description: string) => ({
+    row: {
+      ...row,
+      line,
+      purchase: { ...row.purchase, description },
+    },
+    error: null,
+    duplicate: false,
+    alreadyImported: false,
+    calculatedInvoice: "2026-10",
+  });
+  vi.mocked(service.prepareCardImport).mockResolvedValue({
+    currency: "BRL",
+    source: "CSV",
+    rows: [
+      reviewedRow(2, "Compra válida A"),
+      reviewedRow(3, "Compra válida B"),
+      {
+        ...reviewedRow(4, "Pagamento de fatura"),
+        error: "Receita, pagamento, crédito ou transferência não é uma compra.",
+      },
+      {
+        ...reviewedRow(5, "Compra já importada"),
+        alreadyImported: true,
+      },
+    ],
+  });
+  render(<CardImportPage />);
+  await screen.findByText("Cartão teste");
+  fireEvent.change(screen.getByLabelText("Arquivo"), {
+    target: { files: [new File(["csv"], "compras.csv")] },
+  });
+  fireEvent.click(screen.getByText("Ler colunas"));
+  await screen.findByLabelText("Coluna de data");
+  fireEvent.click(screen.getByText("Pré-visualizar compras"));
+  await screen.findByLabelText("Importar compra 2");
+  const selectAll = screen.getByLabelText(
+    "Selecionar todas as compras importáveis",
+  ) as HTMLInputElement;
+  expect(selectAll.disabled).toBe(false);
+  expect(selectAll.checked).toBe(false);
+  fireEvent.click(selectAll);
+  expect(
+    (screen.getByLabelText("Importar compra 2") as HTMLInputElement).checked,
+  ).toBe(true);
+  expect(
+    (screen.getByLabelText("Importar compra 3") as HTMLInputElement).checked,
+  ).toBe(true);
+  expect(
+    (screen.getByLabelText("Importar compra 4") as HTMLInputElement).disabled,
+  ).toBe(true);
+  expect(
+    (screen.getByLabelText("Importar compra 5") as HTMLInputElement).disabled,
+  ).toBe(true);
+  expect(selectAll.checked).toBe(true);
+  fireEvent.click(selectAll);
+  expect(
+    (screen.getByLabelText("Importar compra 2") as HTMLInputElement).checked,
+  ).toBe(false);
+  expect(
+    (screen.getByLabelText("Importar compra 3") as HTMLInputElement).checked,
+  ).toBe(false);
+  expect(selectAll.checked).toBe(false);
+});
 it("importa texto colado da fatura com o interpretador legado", async () => {
   render(<CardImportPage />);
   await screen.findByText("Cartão teste");

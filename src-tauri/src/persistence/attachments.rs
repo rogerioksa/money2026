@@ -334,6 +334,7 @@ mod profile_scope_tests {
             date: "2026-10-01".into(),
             account_id: account,
             destination_account_id: None,
+            destination_invoice_id: None,
             category_id: None,
             status: "posted".into(),
             notes: None,

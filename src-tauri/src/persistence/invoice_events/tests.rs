@@ -270,3 +270,199 @@ fn invoice_events_are_isolated_between_profiles() {
     assert!(read(&db.connection, 2).unwrap().is_empty());
     validate_backup(&db.connection).unwrap();
 }
+
+#[test]
+fn transfers_to_invoice_pay_once_validate_reports_and_protect_purchase() {
+    use crate::persistence::report_analysis::AnalysisFilter;
+    use crate::persistence::transactions::Movement;
+    let (_dir, mut db, purchase, invoice) = setup();
+    let payment = |amount, account, description: &str| Movement {
+        id: None,
+        description: description.into(),
+        amount,
+        kind: "transfer".into(),
+        date: "2024-03-01".into(),
+        account_id: account,
+        destination_account_id: None,
+        destination_invoice_id: Some(invoice),
+        category_id: None,
+        status: "posted".into(),
+        notes: None,
+        details: None,
+    };
+    let first_rows = db
+        .save_transaction(payment(3000, 1, "Pagamento 1"))
+        .unwrap();
+    let first_id = first_rows
+        .iter()
+        .find(|m| m.description == "Pagamento 1")
+        .unwrap()
+        .id
+        .unwrap();
+    assert_eq!(db.balances().unwrap()[0].cents, "97000");
+    assert_eq!(db.balances().unwrap()[1].cents, "200000");
+    let detail = db.invoice_detail(invoice, "2024-03-01").unwrap();
+    assert_eq!(
+        (
+            detail.invoice.state.as_str(),
+            detail.invoice.paid.as_str(),
+            detail.invoice.remaining.as_str()
+        ),
+        ("partial", "3000", "7000")
+    );
+    assert!(detail.events.is_empty());
+    assert_eq!(db.invoice_options().unwrap()[0].remaining.as_str(), "7000");
+
+    db.save_transaction(payment(7000, 2, "Pagamento 2"))
+        .unwrap();
+    assert_eq!(db.balances().unwrap()[0].cents, "97000");
+    assert_eq!(db.balances().unwrap()[1].cents, "193000");
+    assert_eq!(
+        db.invoice_detail(invoice, "2024-03-01")
+            .unwrap()
+            .invoice
+            .state,
+        "paid"
+    );
+    assert!(db.save_transaction(payment(1, 1, "Excesso")).is_err());
+    let mut invalid = payment(100, 1, "Despesa com fatura");
+    invalid.kind = "expense".into();
+    assert!(db.save_transaction(invalid).is_err());
+    let mut both = payment(100, 1, "Dois destinos");
+    both.destination_account_id = Some(2);
+    assert!(db.save_transaction(both).is_err());
+
+    let report = db
+        .report("2024-03".into(), "2024-03".into(), Some(1))
+        .unwrap();
+    assert_eq!(report.expense, "0");
+    assert_eq!(report.invoice_payments, "3000");
+    assert_eq!(report.closing_balance, "97000");
+    assert_eq!(report.savings, "-3000");
+    let all = db.report("2024-03".into(), "2024-03".into(), None).unwrap();
+    assert_eq!(all.invoice_payments, "10000");
+    assert_eq!(all.closing_balance, "290000");
+    assert_eq!(all.savings, "-10000");
+    assert_eq!(db.dashboard("2024-03".into()).unwrap().current.expense, "0");
+    let dashboard = db.dashboard("2024-03".into()).unwrap();
+    assert_eq!(
+        dashboard.recent[0].destination_name.as_deref(),
+        Some("Cartão · 2024-02")
+    );
+    let filter = |view: &str| -> AnalysisFilter {
+        serde_json::from_value(serde_json::json!({
+            "from": "2024-03",
+            "to": "2024-03",
+            "view": view,
+            "groupBy": "method"
+        }))
+        .unwrap()
+    };
+    let cash = db.report_analysis(filter("cash")).unwrap();
+    assert_eq!(cash.totals.payments, "10000");
+    assert_eq!(cash.totals.transfers, "0");
+    assert_eq!(cash.totals.expense, "0");
+    let consumption = db.report_analysis(filter("consumption")).unwrap();
+    assert_eq!(consumption.totals.payments, "0");
+    assert_eq!(consumption.totals.expense, "0");
+    let mut by_invoice = filter("cash");
+    by_invoice.invoice_id = Some(invoice);
+    assert_eq!(
+        db.report_analysis(by_invoice).unwrap().totals.payments,
+        "10000"
+    );
+    let batch = totals_in_period(&db.connection, "2024-03-10", "2024-03-11").unwrap();
+    assert_eq!(batch.get(&invoice).unwrap().paid, 10000);
+    assert!(db.cancel_purchase(purchase).is_err());
+    assert!(db.delete_card(1).is_err());
+    validate_backup(&db.connection).unwrap();
+
+    let mut first = db
+        .list_transactions()
+        .unwrap()
+        .into_iter()
+        .find(|m| m.id == Some(first_id))
+        .unwrap();
+    first.amount = 1000;
+    db.save_transaction(first.clone()).unwrap();
+    assert_eq!(
+        db.invoice_detail(invoice, "2024-03-01")
+            .unwrap()
+            .invoice
+            .remaining,
+        "2000"
+    );
+    assert_eq!(db.balances().unwrap()[0].cents, "99000");
+    first.amount = 9000;
+    assert!(db.save_transaction(first.clone()).is_err());
+    first.amount = 1000;
+    first.status = "pending".into();
+    db.save_transaction(first).unwrap();
+    assert_eq!(db.balances().unwrap()[0].cents, "100000");
+    assert_eq!(db.balances().unwrap()[1].cents, "193000");
+    assert_eq!(
+        db.invoice_detail(invoice, "2024-03-01")
+            .unwrap()
+            .invoice
+            .remaining,
+        "3000"
+    );
+    for m in db.list_transactions().unwrap() {
+        db.delete_transaction(m.id.unwrap()).unwrap();
+    }
+    assert_eq!(db.balances().unwrap()[0].cents, "100000");
+    assert_eq!(
+        db.invoice_detail(invoice, "2024-03-01")
+            .unwrap()
+            .invoice
+            .state,
+        "closed"
+    );
+    db.cancel_purchase(purchase).unwrap();
+    validate_backup(&db.connection).unwrap();
+}
+
+#[test]
+fn invoice_payment_transactions_are_isolated_between_profiles() {
+    use crate::persistence::auth::ProfileInput;
+    use crate::persistence::transactions::Movement;
+    let (_dir, mut db, purchase, invoice) = setup();
+    let payment = |account, target| Movement {
+        id: None,
+        description: "Pagamento".into(),
+        amount: 1000,
+        kind: "transfer".into(),
+        date: "2024-03-01".into(),
+        account_id: account,
+        destination_account_id: None,
+        destination_invoice_id: Some(target),
+        category_id: None,
+        status: "posted".into(),
+        notes: None,
+        details: None,
+    };
+    db.save_transaction(payment(1, invoice)).unwrap();
+    let business = db
+        .create_profile(ProfileInput {
+            name: "Empresa".into(),
+            kind: "business".into(),
+        })
+        .unwrap();
+    db.set_active_profile(business.id).unwrap();
+    assert!(db.save_transaction(payment(1, invoice)).is_err());
+    db.connection
+        .execute_batch("INSERT INTO accounts(id,name,type,initial_balance,profile_id) VALUES(3,'Conta Empresa','checking',50000,2); INSERT INTO credit_cards(id,name,institution,credit_limit,closing_day,due_day,profile_id) VALUES(2,'Cartão Empresa','Banco',10000,31,10,2); INSERT INTO card_invoices(id,card_id,month,closing_day,due_day,closing_date,due_date,profile_id) VALUES(2,2,'2024-02',31,10,'2024-02-29','2024-03-10',2); INSERT INTO card_purchases(id,card_id,description,date,amount,installment_count,profile_id) VALUES(2,2,'Compra Empresa','2024-02-20',1000,1,2); INSERT INTO card_installments(purchase_id,invoice_id,number,amount,profile_id) VALUES(2,2,1,1000,2);")
+        .unwrap();
+    assert!(db.save_transaction(payment(3, invoice)).is_err());
+    db.save_transaction(payment(3, 2)).unwrap();
+    let options = db.invoice_options().unwrap();
+    assert_eq!(options.len(), 1);
+    assert_eq!((options[0].id, options[0].remaining.as_str()), (2, "0"));
+    assert_eq!(db.balances().unwrap()[0].cents, "49000");
+    db.set_active_profile(1).unwrap();
+    assert_eq!(totals(&db.connection, invoice).unwrap().paid, 1000);
+    assert_eq!(db.balances().unwrap()[0].cents, "99000");
+    assert!(db.remove_transaction(2).is_err());
+    assert!(db.cancel_purchase(purchase).is_err());
+    validate_backup(&db.connection).unwrap();
+}

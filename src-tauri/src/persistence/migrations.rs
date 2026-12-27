@@ -24,6 +24,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0020_erp_stock_precision_and_nfe_imports.sql"),
     include_str!("../../migrations/0021_identity_uniqueness.sql"),
     include_str!("../../migrations/0022_nfe_partner.sql"),
+    include_str!("../../migrations/0023_card_invoice_payment_transactions.sql"),
 ];
 
 // Bancos criados em checkouts com CRLF gravam `schema_migrations.source` com
@@ -200,6 +201,61 @@ mod tests {
         let mut edited = normalized.clone();
         edited[0] = "SELECT 1;";
         assert!(migrate(&mut connection, &edited).is_err());
+    }
+
+    #[test]
+    fn invoice_payment_migration_preserves_legacy_data_search_and_constraints() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection, &MIGRATIONS[..22]).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO accounts(id,name,type,initial_balance) VALUES(1,'A','checking',1000),(2,'B','savings',0);\
+                 INSERT INTO credit_cards(id,name,institution,credit_limit,closing_day,due_day) VALUES(1,'Cartão','Banco',1000,31,10);\
+                 INSERT INTO card_invoices(id,card_id,month,closing_day,due_day,closing_date,due_date) VALUES(1,1,'2026-09',31,10,'2026-09-30','2026-10-10');\
+                 INSERT INTO transactions(description,amount,type,date,account_id,destination_account_id,status) VALUES('Preservada',55,'transfer','2026-09-11',1,2,'posted');",
+            )
+            .unwrap();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        let (description, destination_invoice): (String, Option<i64>) = connection
+            .query_row(
+                "SELECT description,destination_invoice_id FROM transactions WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(description, "Preservada");
+        assert_eq!(destination_invoice, None);
+        let matches: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM transaction_search WHERE transaction_search MATCH 'Preservada'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(matches, 1);
+        connection
+            .execute(
+                "INSERT INTO transactions(description,amount,type,date,account_id,destination_invoice_id,status) VALUES('Pagamento',100,'transfer','2026-09-12',1,1,'posted')",
+                [],
+            )
+            .unwrap();
+        assert!(connection
+            .execute(
+                "INSERT INTO transactions(description,amount,type,date,account_id,destination_account_id,destination_invoice_id,status) VALUES('Dois destinos',100,'transfer','2026-09-12',1,2,1,'posted')",
+                [],
+            )
+            .is_err());
+        assert!(connection
+            .execute(
+                "INSERT INTO transactions(description,amount,type,date,account_id,destination_invoice_id,status) VALUES('Despesa',100,'expense','2026-09-12',1,1,'posted')",
+                [],
+            )
+            .is_err());
+        assert!(!connection
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap());
     }
 
     #[test]

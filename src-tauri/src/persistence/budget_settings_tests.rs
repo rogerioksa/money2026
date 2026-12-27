@@ -29,6 +29,7 @@ fn expense(db: &mut Database, category: i64, amount: i64, date: &str, status: &s
         date: date.into(),
         account_id: 1,
         destination_account_id: None,
+        destination_invoice_id: None,
         category_id: Some(category),
         status: status.into(),
         notes: None,

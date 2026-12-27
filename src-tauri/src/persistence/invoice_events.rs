@@ -91,6 +91,16 @@ pub(super) fn totals_for_profile(
         let (k, a) = row.map_err(err)?;
         t.add(&k, a);
     }
+    drop(q);
+    let mut payments = c
+        .prepare("SELECT amount FROM transactions WHERE destination_invoice_id=?1 AND profile_id=?2 AND status='posted' AND type='transfer'")
+        .map_err(err)?;
+    for amount in payments
+        .query_map(params![id, profile_id], |r| r.get::<_, i64>(0))
+        .map_err(err)?
+    {
+        t.add("payment", amount.map_err(err)?);
+    }
     Ok(t)
 }
 #[cfg(test)]
@@ -106,7 +116,7 @@ pub(super) fn totals_in_period(
 ) -> Result<std::collections::HashMap<i64, Totals>, String> {
     let profile_id = active_profile(c)?;
     let mut totals = std::collections::HashMap::<i64, Totals>::new();
-    let mut q = c.prepare("SELECT s.invoice_id,s.amount,'installment' FROM card_installments s JOIN card_purchases p ON p.id=s.purchase_id AND p.profile_id=?3 JOIN card_invoices i ON i.id=s.invoice_id AND i.profile_id=?3 WHERE p.status='active' AND s.profile_id=?3 AND i.due_date>=?1 AND i.due_date<?2 UNION ALL SELECT e.invoice_id,e.amount,e.kind FROM invoice_events e JOIN card_invoices i ON i.id=e.invoice_id AND i.profile_id=?3 WHERE e.voided=0 AND e.profile_id=?3 AND i.due_date>=?1 AND i.due_date<?2").map_err(err)?;
+    let mut q = c.prepare("SELECT s.invoice_id,s.amount,'installment' FROM card_installments s JOIN card_purchases p ON p.id=s.purchase_id AND p.profile_id=?3 JOIN card_invoices i ON i.id=s.invoice_id AND i.profile_id=?3 WHERE p.status='active' AND s.profile_id=?3 AND i.due_date>=?1 AND i.due_date<?2 UNION ALL SELECT e.invoice_id,e.amount,e.kind FROM invoice_events e JOIN card_invoices i ON i.id=e.invoice_id AND i.profile_id=?3 WHERE e.voided=0 AND e.profile_id=?3 AND i.due_date>=?1 AND i.due_date<?2 UNION ALL SELECT t.destination_invoice_id,t.amount,'payment' FROM transactions t JOIN card_invoices i ON i.id=t.destination_invoice_id AND i.profile_id=?3 WHERE t.profile_id=?3 AND t.status='posted' AND t.type='transfer' AND i.due_date>=?1 AND i.due_date<?2").map_err(err)?;
     let mut rows = q.query(params![from, until, profile_id]).map_err(err)?;
     while let Some(r) = rows.next().map_err(err)? {
         let id = r.get(0).map_err(err)?;
@@ -120,7 +130,7 @@ pub(super) fn totals_in_period(
 }
 pub(super) fn protect_purchase(c: &Connection, id: i64) -> Result<(), String> {
     let profile_id = active_profile(c)?;
-    let linked:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM invoice_events e WHERE e.profile_id=?2 AND e.voided=0 AND (e.purchase_id=?1 OR e.invoice_id IN (SELECT invoice_id FROM card_installments WHERE purchase_id=?1 AND profile_id=?2)))",params![id,profile_id],|r|r.get(0)).map_err(err)?;
+    let linked:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM invoice_events e WHERE e.profile_id=?2 AND e.voided=0 AND (e.purchase_id=?1 OR e.invoice_id IN (SELECT invoice_id FROM card_installments WHERE purchase_id=?1 AND profile_id=?2))) OR EXISTS(SELECT 1 FROM transactions t WHERE t.profile_id=?2 AND t.destination_invoice_id IN (SELECT invoice_id FROM card_installments WHERE purchase_id=?1 AND profile_id=?2))",params![id,profile_id],|r|r.get(0)).map_err(err)?;
     if linked {
         return Err("Compra vinculada a pagamentos ou ajustes. Desfaça os eventos antes de editar/cancelar, ou registre um estorno para preservar a liquidação.".into());
     }
@@ -351,6 +361,9 @@ pub(super) fn validate_backup(c: &Connection) -> Result<(), String> {
     }
     if c.prepare("SELECT 1 FROM invoice_events e LEFT JOIN accounts a ON a.id=e.account_id WHERE e.account_id IS NOT NULL AND (a.id IS NULL OR a.profile_id!=e.profile_id)").map_err(err)?.exists([]).map_err(err)? {
         return Err("Conta de evento incompatível no backup.".into());
+    }
+    if c.prepare("SELECT 1 FROM transactions t JOIN card_invoices i ON i.id=t.destination_invoice_id WHERE t.destination_invoice_id IS NOT NULL AND (t.profile_id IS NULL OR t.profile_id!=i.profile_id OR t.type!='transfer' OR t.destination_account_id IS NOT NULL OR t.category_id IS NOT NULL)").map_err(err)?.exists([]).map_err(err)? {
+        return Err("Pagamento de fatura inconsistente no backup.".into());
     }
     Ok(())
 }

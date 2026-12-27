@@ -1,5 +1,6 @@
 use super::{transactions::Movement, Database};
 use crate::domain::period::{financial_month, month_bounds, month_index, month_name};
+use rusqlite::OptionalExtension;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -218,20 +219,34 @@ impl Database {
             "WHERE profile_id=?3 AND date>=?1 AND date<?2 ORDER BY date DESC,id DESC LIMIT 6",
             &[&from, &until, &profile_id],
         )?;
-        let recent = recent_rows
-            .iter()
-            .map(|m| RecentMovement {
-                movement: m.clone(),
+        let mut recent = Vec::with_capacity(recent_rows.len());
+        for m in recent_rows {
+            let destination_name = if let Some(id) = m.destination_invoice_id {
+                self.connection
+                    .query_row(
+                        &format!(
+                            "SELECT c.name || ' {} ' || i.month FROM card_invoices i JOIN credit_cards c ON c.id=i.card_id AND c.profile_id=i.profile_id WHERE i.id=?1 AND i.profile_id=?2",
+                            char::from(0xB7)
+                        ),
+                        rusqlite::params![id, profile_id],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?
+            } else {
+                m.destination_account_id
+                    .and_then(|id| accounts.iter().find(|a| a.id == id).map(|a| a.name.clone()))
+            };
+            recent.push(RecentMovement {
                 account_name: accounts
                     .iter()
                     .find(|a| a.id == m.account_id)
                     .map(|a| a.name.clone())
                     .unwrap_or_default(),
-                destination_name: m
-                    .destination_account_id
-                    .and_then(|id| accounts.iter().find(|a| a.id == id).map(|a| a.name.clone())),
-            })
-            .collect();
+                destination_name,
+                movement: m,
+            });
+        }
         let result = Dashboard {
             balance: balances
                 .iter()

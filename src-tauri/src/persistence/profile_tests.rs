@@ -11,6 +11,7 @@ fn movement(description: &str, amount: i64, account_id: i64, category_id: i64) -
         date: "2026-10-01".into(),
         account_id,
         destination_account_id: None,
+        destination_invoice_id: None,
         category_id: Some(category_id),
         status: "posted".into(),
         notes: None,

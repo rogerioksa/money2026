@@ -51,7 +51,7 @@ pub(super) fn local_year(connection: &rusqlite::Connection) -> Result<i32, Strin
         .map_err(|e| e.to_string())
 }
 
-fn fingerprint(m: &Movement) -> (i64, String, i64, String, String, Option<i64>) {
+fn fingerprint(m: &Movement) -> (i64, String, i64, String, String, Option<i64>, Option<i64>) {
     (
         m.account_id,
         m.date.clone(),
@@ -63,6 +63,7 @@ fn fingerprint(m: &Movement) -> (i64, String, i64, String, String, Option<i64>) 
             .join(" ")
             .to_lowercase(),
         m.destination_account_id,
+        m.destination_invoice_id,
     )
 }
 impl Database {
@@ -124,6 +125,7 @@ impl Database {
                         date: r.date,
                         account_id: if incoming_transfer { 0 } else { account_id },
                         destination_account_id: incoming_transfer.then_some(account_id),
+                        destination_invoice_id: None,
                         category_id: None,
                         status: "posted".into(),
                         notes: r.notes,
@@ -156,7 +158,7 @@ impl Database {
         let mut seen = HashSet::new();
         let mut ids = HashSet::new();
         // Query only candidates for each fingerprint; do not materialize the ledger or notes.
-        let mut candidates = self.connection.prepare_cached("SELECT description FROM transactions WHERE profile_id=?1 AND account_id=?2 AND date=?3 AND amount=?4 AND type=?5 AND destination_account_id IS ?6").map_err(|e| e.to_string())?;
+        let mut candidates = self.connection.prepare_cached("SELECT description FROM transactions WHERE profile_id=?1 AND account_id=?2 AND date=?3 AND amount=?4 AND type=?5 AND destination_account_id IS ?6 AND destination_invoice_id IS ?7").map_err(|e| e.to_string())?;
         let mut external = self.connection.prepare_cached("SELECT EXISTS(SELECT 1 FROM import_entries WHERE profile_id=?1 AND account_id=?2 AND external_id=?3)").map_err(|e| e.to_string())?;
         let mut result = Vec::new();
         for mut row in rows {
@@ -188,7 +190,7 @@ impl Database {
             if !duplicate {
                 let descriptions = candidates
                     .query_map(
-                        params![profile_id, key.0, key.1, key.2, key.3, key.5],
+                        params![profile_id, key.0, key.1, key.2, key.3, key.5, key.6],
                         |r| r.get::<_, String>(0),
                     )
                     .map_err(|e| e.to_string())?;
@@ -291,7 +293,7 @@ impl Database {
         .map_err(|e| e.to_string())?;
         for row in &reviewed {
             let m = &row.row.movement;
-            tx.execute("INSERT INTO transactions(profile_id,description,amount,type,date,account_id,destination_account_id,category_id,status,notes) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",params![profile_id,m.description,m.amount,m.kind,m.date,m.account_id,m.destination_account_id,m.category_id,m.status,m.notes]).map_err(|e|e.to_string())?;
+            tx.execute("INSERT INTO transactions(profile_id,description,amount,type,date,account_id,destination_account_id,category_id,status,notes,destination_invoice_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![profile_id,m.description,m.amount,m.kind,m.date,m.account_id,m.destination_account_id,m.category_id,m.status,m.notes,m.destination_invoice_id]).map_err(|e|e.to_string())?;
             let id = tx.last_insert_rowid();
             if let Some(details) = &m.details {
                 metadata::write_details_in(&tx, profile_id, id, details)?;
@@ -327,6 +329,7 @@ mod profile_scope_tests {
                 date: "2026-10-01".into(),
                 account_id,
                 destination_account_id: None,
+                destination_invoice_id: None,
                 category_id: None,
                 status: "posted".into(),
                 notes: None,

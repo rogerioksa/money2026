@@ -18,6 +18,8 @@ pub struct Movement {
     pub status: String,
     pub notes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_invoice_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<super::metadata::Details>,
 }
 
@@ -33,7 +35,7 @@ pub(super) fn read_matching(
     suffix: &str,
     values: &[&dyn rusqlite::ToSql],
 ) -> Result<Vec<Movement>, String> {
-    let sql = format!("SELECT id,description,amount,type,date,account_id,destination_account_id,category_id,status,notes,method_id,(SELECT name FROM financial_metadata WHERE id=merchant_id),channel,(SELECT name FROM financial_metadata WHERE id=intermediary_id),(SELECT name FROM financial_metadata WHERE id=method_id) FROM transactions {suffix}");
+    let sql = format!("SELECT id,description,amount,type,date,account_id,destination_account_id,category_id,status,notes,method_id,(SELECT name FROM financial_metadata WHERE id=merchant_id),channel,(SELECT name FROM financial_metadata WHERE id=intermediary_id),(SELECT name FROM financial_metadata WHERE id=method_id),destination_invoice_id FROM transactions {suffix}");
     let mut query = connection.prepare(&sql).map_err(|e| e.to_string())?;
     let result = query
         .query_map(values, |r| {
@@ -48,6 +50,7 @@ pub(super) fn read_matching(
                 category_id: r.get(7)?,
                 status: r.get(8)?,
                 notes: r.get(9)?,
+                destination_invoice_id: r.get(15)?,
                 details: Some(super::metadata::Details {
                     method_id: r.get(10)?,
                     method_name: r.get(14)?,
@@ -144,9 +147,14 @@ impl Database {
             return Err("O valor deve ser positivo e estar dentro do limite monetário.".into());
         }
         validate_id(input.account_id)?;
-        for id in [input.id, input.destination_account_id, input.category_id]
-            .into_iter()
-            .flatten()
+        for id in [
+            input.id,
+            input.destination_account_id,
+            input.category_id,
+            input.destination_invoice_id,
+        ]
+        .into_iter()
+        .flatten()
         {
             validate_id(id)?;
         }
@@ -166,13 +174,15 @@ impl Database {
         {
             return Err("Observações devem ter até 4000 caracteres.".into());
         }
+        let destination_account = input.destination_account_id.is_some();
+        let destination_invoice = input.destination_invoice_id.is_some();
         if (input.kind == "transfer"
-            && (input.destination_account_id.is_none()
+            && (!(destination_account ^ destination_invoice)
                 || input.destination_account_id == Some(input.account_id)
                 || input.category_id.is_some()))
-            || (input.kind != "transfer" && input.destination_account_id.is_some())
+            || (input.kind != "transfer" && (destination_account || destination_invoice))
         {
-            return Err("Transferência exige duas contas diferentes e não usa categoria.".into());
+            return Err("Transferência exige um destino diferente e não usa categoria.".into());
         }
         let previous = if input.id.is_some() {
             read_matching(
@@ -215,6 +225,31 @@ impl Database {
                 return Err("Reative a categoria antes de usá-la.".into());
             }
         }
+        if let Some(invoice_id) = input.destination_invoice_id {
+            let owned: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM card_invoices WHERE id=?1 AND profile_id=?2)",
+                    params![invoice_id, profile_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            if !owned {
+                return Err("Fatura não encontrada.".into());
+            }
+            let totals =
+                super::invoice_events::totals_for_profile(connection, invoice_id, profile_id)?;
+            let mut available = totals.net() - totals.paid;
+            if let Some(previous) = previous.as_ref() {
+                if previous.destination_invoice_id == Some(invoice_id)
+                    && previous.status == "posted"
+                {
+                    available += i128::from(previous.amount);
+                }
+            }
+            if i128::from(input.amount) > available.max(0) {
+                return Err("O pagamento excede o restante da fatura. Atualize os valores.".into());
+            }
+        }
         Ok(())
     }
 
@@ -229,7 +264,7 @@ impl Database {
         if let Some(id) = input.id {
             let changed = tx
                 .execute(
-                    "UPDATE transactions SET description=?1,amount=?2,type=?3,date=?4,account_id=?5,destination_account_id=?6,category_id=?7,status=?8,notes=?9,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?10 AND profile_id=?11",
+                    "UPDATE transactions SET description=?1,amount=?2,type=?3,date=?4,account_id=?5,destination_account_id=?6,category_id=?7,status=?8,notes=?9,destination_invoice_id=?10,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?11 AND profile_id=?12",
                     params![
                         input.description,
                         input.amount,
@@ -240,6 +275,7 @@ impl Database {
                         input.category_id,
                         input.status,
                         input.notes,
+                        input.destination_invoice_id,
                         id,
                         profile_id
                     ],
@@ -250,7 +286,7 @@ impl Database {
             }
         } else {
             tx.execute(
-                "INSERT INTO transactions(profile_id,description,amount,type,date,account_id,destination_account_id,category_id,status,notes) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                "INSERT INTO transactions(profile_id,description,amount,type,date,account_id,destination_account_id,category_id,status,notes,destination_invoice_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
                 params![
                     profile_id,
                     input.description,
@@ -261,7 +297,8 @@ impl Database {
                     input.destination_account_id,
                     input.category_id,
                     input.status,
-                    input.notes
+                    input.notes,
+                    input.destination_invoice_id
                 ],
             )
             .map_err(|e| e.to_string())?;

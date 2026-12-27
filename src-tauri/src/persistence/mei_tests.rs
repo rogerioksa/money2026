@@ -35,6 +35,7 @@ fn movement(
         date: date.into(),
         account_id,
         destination_account_id: None,
+        destination_invoice_id: None,
         category_id,
         status: "posted".into(),
         notes: None,

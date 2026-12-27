@@ -141,6 +141,7 @@ fn csv_exact_values_escaping_formula_protection_and_no_overwrite() {
         date: "2026-09-11".into(),
         account_id: 1,
         destination_account_id: None,
+        destination_invoice_id: None,
         category_id: None,
         status: "posted".into(),
         notes: Some("line;1\nline2".into()),

@@ -107,7 +107,7 @@ fn err(e: impl std::fmt::Display) -> String {
 
 // Same economic/cash sources as the normative views. Extra columns retain
 // metadata for filtering; no installment is joined to multiply a purchase.
-const TRANSACTIONS: &str = "SELECT t.type kind,t.amount,t.date,t.account_id,t.destination_account_id,t.category_id,m.code method,NULL card_id,NULL invoice_id,NULL purchase_id,t.merchant_id,t.channel,t.recurrence_id,r.planning_class FROM transactions t NOT INDEXED LEFT JOIN financial_metadata m ON m.id=t.method_id AND m.profile_id=:profile LEFT JOIN recurrence_templates r ON r.recurrence_id=t.recurrence_id AND r.profile_id=:profile WHERE t.status='posted' AND t.profile_id=:profile";
+const TRANSACTIONS: &str = "SELECT CASE WHEN t.type='transfer' AND t.destination_invoice_id IS NOT NULL THEN 'payment' ELSE t.type END AS kind,t.amount,t.date,t.account_id,t.destination_account_id,t.category_id,m.code method,(SELECT i.card_id FROM card_invoices i WHERE i.id=t.destination_invoice_id AND i.profile_id=:profile) card_id,t.destination_invoice_id invoice_id,NULL purchase_id,t.merchant_id,t.channel,t.recurrence_id,r.planning_class FROM transactions t NOT INDEXED LEFT JOIN financial_metadata m ON m.id=t.method_id AND m.profile_id=:profile LEFT JOIN recurrence_templates r ON r.recurrence_id=t.recurrence_id AND r.profile_id=:profile WHERE t.status='posted' AND t.profile_id=:profile";
 const PURCHASES: &str = "SELECT 'expense',p.amount,p.date,NULL,NULL,p.category_id,'credit',p.card_id,NULL,p.id,p.merchant_id,p.channel,NULL,NULL FROM card_purchases p WHERE p.status='active' AND p.profile_id=:profile";
 const ECONOMIC_EVENTS: &str = "SELECT 'expense',CASE WHEN e.kind='charge' THEN e.amount ELSE -e.amount END,e.date,NULL,NULL,p.category_id,'credit',i.card_id,e.invoice_id,e.purchase_id,p.merchant_id,p.channel,NULL,NULL FROM invoice_events e JOIN card_invoices i ON i.id=e.invoice_id AND i.profile_id=:profile LEFT JOIN card_purchases p ON p.id=e.purchase_id AND p.profile_id=:profile WHERE e.voided=0 AND e.kind!='payment' AND e.profile_id=:profile";
 const PAYMENTS: &str = "SELECT 'payment',e.amount,e.date,e.account_id,NULL,NULL,NULL,i.card_id,e.invoice_id,NULL,NULL,NULL,NULL,NULL FROM invoice_events e JOIN card_invoices i ON i.id=e.invoice_id AND i.profile_id=:profile WHERE e.voided=0 AND e.kind='payment' AND e.profile_id=:profile";
@@ -401,6 +401,7 @@ mod profile_scope_tests {
             date: "2026-03-02".into(),
             account_id,
             destination_account_id: None,
+            destination_invoice_id: None,
             category_id: Some(category_id),
             status: "posted".into(),
             notes: None,

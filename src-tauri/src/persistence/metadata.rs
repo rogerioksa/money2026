@@ -273,6 +273,7 @@ mod tests {
             date: "2026-09-13".into(),
             account_id: 1,
             destination_account_id: None,
+            destination_invoice_id: None,
             category_id: None,
             status: "posted".into(),
             notes: None,

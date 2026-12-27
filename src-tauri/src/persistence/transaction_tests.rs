@@ -25,6 +25,7 @@ fn movement(kind: &str, amount: i64) -> Movement {
         date: "2026-09-11".into(),
         account_id: 1,
         destination_account_id: if kind == "transfer" { Some(2) } else { None },
+        destination_invoice_id: None,
         category_id: None,
         status: "posted".into(),
         notes: None,

@@ -118,7 +118,7 @@ impl Database {
         // Keep the identical cash sources and exact i128 aggregation below.
         let profile_id = self.active_profile_id()?;
         let cash_source = if account_id.is_none() {
-            "(SELECT type,amount,date,account_id,destination_account_id,category_id,profile_id FROM transactions NOT INDEXED WHERE status='posted' AND profile_id=?3
+            "(SELECT CASE WHEN type='transfer' AND destination_invoice_id IS NOT NULL THEN 'invoice_payment' ELSE type END AS type,amount,date,account_id,destination_account_id,category_id,profile_id FROM transactions NOT INDEXED WHERE status='posted' AND profile_id=?3
               UNION ALL SELECT 'invoice_payment',amount,date,account_id,NULL,NULL,profile_id FROM invoice_events WHERE kind='payment' AND voided=0 AND profile_id=?3)"
         } else {
             "cash_movements"
@@ -283,6 +283,7 @@ mod profile_scope_tests {
                 date: "2026-03-02".into(),
                 account_id,
                 destination_account_id: None,
+                destination_invoice_id: None,
                 category_id: Some(category_id),
                 status: "posted".into(),
                 notes: None,

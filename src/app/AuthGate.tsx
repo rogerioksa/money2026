@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { Brand } from "../components/Brand";
 import {
   authLogin,
   authLogout,
@@ -120,9 +121,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return (
       <main className="storage-gate">
         <section className="card storage-gate-card" aria-busy="true">
-          <p className="eyebrow">Money26</p>
+          <header className="storage-gate-head">
+            <Brand />
+          </header>
           <h1>Verificando acesso</h1>
-          <p>Preparando o acesso local seguro.</p>
+          <p className="storage-gate-intro">
+            Preparando o acesso local seguro.
+          </p>
         </section>
       </main>
     );
@@ -133,9 +138,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return (
       <main className="storage-gate">
         <section className="card storage-gate-card">
-          <p className="eyebrow">Privacidade local</p>
+          <header className="storage-gate-head">
+            <Brand />
+            <span className="storage-gate-badge">Privacidade local</span>
+          </header>
           <h1>{setup ? "Defina uma senha" : "Entrar no Money26"}</h1>
-          <p>
+          <p className="storage-gate-intro">
             {setup
               ? "Crie uma senha local para proteger seus dados neste computador. A senha fica salva apenas como hash no banco local."
               : "Digite sua senha local para acessar seus dados."}
@@ -146,28 +154,30 @@ export function AuthGate({ children }: { children: ReactNode }) {
             </p>
           )}
           <form className="storage-gate-actions" onSubmit={submit}>
-            <label>
-              Senha
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoFocus
-                minLength={4}
-                required
-              />
-            </label>
+            <label htmlFor="auth-password">Senha</label>
+            <input
+              id="auth-password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoFocus
+              autoComplete={setup ? "new-password" : "current-password"}
+              minLength={4}
+              required
+            />
             {setup && (
-              <label>
-                Confirmar senha
+              <>
+                <label htmlFor="auth-confirm">Confirmar senha</label>
                 <input
+                  id="auth-confirm"
                   type="password"
                   value={confirm}
                   onChange={(e) => setConfirm(e.target.value)}
+                  autoComplete="new-password"
                   minLength={4}
                   required
                 />
-              </label>
+              </>
             )}
             <button className="action primary" type="submit" disabled={busy}>
               {busy ? "Aguarde..." : setup ? "Criar senha e entrar" : "Entrar"}

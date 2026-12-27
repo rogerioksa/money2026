@@ -85,6 +85,17 @@ pub struct InvoicePage {
     pub committed: String,
     pub available: String,
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvoiceOption {
+    pub id: i64,
+    pub card_id: i64,
+    pub card_name: String,
+    pub card_active: bool,
+    pub month: String,
+    pub due_date: String,
+    pub remaining: String,
+}
 fn err(e: rusqlite::Error) -> String {
     e.to_string()
 }
@@ -447,6 +458,37 @@ impl Database {
             committed: committed.to_string(),
             available: (i128::from(limit) - committed).to_string(),
         })
+    }
+    pub fn invoice_options(&self) -> Result<Vec<InvoiceOption>, String> {
+        let profile_id = self.active_profile_id()?;
+        let snapshot = self.connection.unchecked_transaction().map_err(err)?;
+        let totals =
+            super::invoice_events::totals_in_period(&snapshot, "0001-01-01", "9999-12-32")?;
+        let mut q = snapshot
+            .prepare("SELECT i.id,i.card_id,c.name,c.active,i.month,i.due_date FROM card_invoices i JOIN credit_cards c ON c.id=i.card_id AND c.profile_id=i.profile_id WHERE i.profile_id=?1 ORDER BY c.name COLLATE NOCASE,i.month DESC,i.id DESC")
+            .map_err(err)?;
+        let items = q
+            .query_map(params![profile_id], |r| {
+                let id: i64 = r.get(0)?;
+                Ok(InvoiceOption {
+                    id,
+                    card_id: r.get(1)?,
+                    card_name: r.get(2)?,
+                    card_active: r.get(3)?,
+                    month: r.get(4)?,
+                    due_date: r.get(5)?,
+                    remaining: totals
+                        .get(&id)
+                        .map(|t| t.remaining().to_string())
+                        .unwrap_or_else(|| "0".into()),
+                })
+            })
+            .map_err(err)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(err)?;
+        drop(q);
+        snapshot.commit().map_err(err)?;
+        Ok(items)
     }
     pub fn invoice_detail(&self, id: i64, today: &str) -> Result<InvoiceDetail, String> {
         validate_id(id)?;

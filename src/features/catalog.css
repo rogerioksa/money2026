@@ -30,23 +30,6 @@
 .primary:hover {
   background: var(--c-1b3826);
 }
-textarea,
-input,
-select {
-  font: inherit;
-  border: 1px solid var(--c-849384);
-  border-radius: var(--radius-control);
-  background: var(--c-fffefa);
-  color: var(--c-22342d);
-  padding: 10px 12px;
-  min-width: 0;
-}
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
 .balance-summary {
   border-block: 1px solid var(--c-d8e0d4);
   padding: 20px 0;

@@ -11,11 +11,15 @@ import {
 import { TransactionsPage } from "./TransactionsPage";
 import * as service from "../../services/transactions";
 import { listAccounts, listCategories } from "../../services/catalog";
+import { listInvoiceOptions } from "../../services/purchases";
 import type { Movement } from "../../domain/transactions";
 vi.mock("../../services/transactions", () => ({
   queryTransactions: vi.fn(),
   saveTransaction: vi.fn(),
   deleteTransaction: vi.fn(),
+}));
+vi.mock("../../services/purchases", () => ({
+  listInvoiceOptions: vi.fn(),
 }));
 vi.mock("../../services/metadata", async (original) => ({
   ...(await original<object>()),
@@ -117,6 +121,7 @@ beforeEach(() => {
     },
   ]);
   vi.mocked(listCategories).mockResolvedValue([]);
+  vi.mocked(listInvoiceOptions).mockResolvedValue([]);
   vi.mocked(service.queryTransactions).mockResolvedValue({
     items: [movement],
     total: 1,
@@ -302,4 +307,128 @@ it("envia os filtros de metadados ao backend sem filtrar a página localmente", 
     ),
   );
   expect(screen.getByText("Mercado")).not.toBeNull();
+});
+
+it("pays an invoice through a transfer and shows the invoice destination", async () => {
+  vi.mocked(listInvoiceOptions).mockResolvedValue([
+    {
+      id: 7,
+      cardId: 3,
+      cardName: "Cartão Nubank",
+      cardActive: true,
+      month: "2026-09",
+      dueDate: "2026-10-10",
+      remaining: "12345",
+    },
+    {
+      id: 8,
+      cardId: 3,
+      cardName: "Cartão Nubank",
+      cardActive: true,
+      month: "2026-10",
+      dueDate: "2026-11-10",
+      remaining: "0",
+    },
+  ]);
+  vi.mocked(service.queryTransactions).mockResolvedValue({
+    items: [
+      {
+        ...movement,
+        id: 9,
+        description: "Pagar fatura",
+        amount: 5000,
+        kind: "transfer",
+        destinationAccountId: null,
+        destinationInvoiceId: 7,
+      },
+    ],
+    total: 1,
+    page: 0,
+  });
+  render(<TransactionsPage />);
+  await screen.findByText("Pagar fatura");
+  expect(screen.getByText(/Cartão Nubank · Fatura 2026-09/)).not.toBeNull();
+  expect(screen.getByText(/Pagamento de fatura/)).not.toBeNull();
+  fireEvent.click(screen.getByText("Nova transação"));
+  fireEvent.change(screen.getByLabelText("Descrição"), {
+    target: { value: "Pagar cartão" },
+  });
+  fireEvent.change(screen.getByLabelText("Valor (R$)"), {
+    target: { value: "123,45" },
+  });
+  fireEvent.change(screen.getAllByLabelText("Tipo").at(-1)!, {
+    target: { value: "transfer" },
+  });
+  fireEvent.change(screen.getByLabelText("Tipo de destino"), {
+    target: { value: "invoice" },
+  });
+  const invoiceSelect = screen.getByLabelText(
+    "Fatura do cartão",
+  ) as HTMLSelectElement;
+  expect(
+    (invoiceSelect.querySelector('option[value="8"]') as HTMLOptionElement)
+      .disabled,
+  ).toBe(true);
+  fireEvent.change(invoiceSelect, { target: { value: "7" } });
+  vi.mocked(service.saveTransaction).mockResolvedValue(undefined);
+  fireEvent.click(screen.getByText("Salvar transação"));
+  await waitFor(() =>
+    expect(service.saveTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: 12345,
+        kind: "transfer",
+        accountId: 1,
+        destinationAccountId: null,
+        destinationInvoiceId: 7,
+        categoryId: null,
+      }),
+    ),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("clears the invoice destination when leaving transfer type", async () => {
+  vi.mocked(listInvoiceOptions).mockResolvedValue([
+    {
+      id: 7,
+      cardId: 3,
+      cardName: "Cartão Nubank",
+      cardActive: true,
+      month: "2026-09",
+      dueDate: "2026-10-10",
+      remaining: "12345",
+    },
+  ]);
+  render(<TransactionsPage />);
+  await screen.findByText("Mercado");
+  await waitFor(() =>
+    expect(
+      (screen.getByLabelText("Editar Mercado") as HTMLButtonElement).disabled,
+    ).toBe(false),
+  );
+  fireEvent.click(screen.getByLabelText("Editar Mercado"));
+  fireEvent.change(screen.getAllByLabelText("Tipo").at(-1)!, {
+    target: { value: "transfer" },
+  });
+  fireEvent.change(screen.getByLabelText("Tipo de destino"), {
+    target: { value: "invoice" },
+  });
+  fireEvent.change(screen.getByLabelText("Fatura do cartão"), {
+    target: { value: "7" },
+  });
+  fireEvent.change(screen.getAllByLabelText("Tipo").at(-1)!, {
+    target: { value: "expense" },
+  });
+  expect(screen.queryByLabelText("Tipo de destino")).toBeNull();
+  vi.mocked(service.saveTransaction).mockResolvedValue(undefined);
+  fireEvent.click(screen.getByText("Salvar transação"));
+  await waitFor(() =>
+    expect(service.saveTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "expense",
+        destinationAccountId: null,
+        destinationInvoiceId: null,
+      }),
+    ),
+  );
 });

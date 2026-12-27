@@ -11,12 +11,14 @@ import {
   movementStatuses,
   type Movement,
 } from "../../domain/transactions";
+import type { InvoiceOption } from "../../domain/purchases";
 import { useFormatting } from "../../app/SettingsContext";
 
 export function TransactionForm({
   movement,
   accounts,
   categories,
+  invoices = [],
   busy,
   onSave,
   metadataEnabled = true,
@@ -25,10 +27,12 @@ export function TransactionForm({
   movement: Movement | null;
   accounts: Account[];
   categories: Category[];
+  invoices?: InvoiceOption[];
   busy: boolean;
   onSave: (m: Movement) => Promise<void>;
 }) {
-  const { moneyInput, parseMoney, currencyLabel, decimal } = useFormatting();
+  const { moneyInput, parseMoney, currencyLabel, decimal, formatMoney } =
+    useFormatting();
   const [draft, setDraft] = useState<Movement>(
     movement ?? {
       id: null,
@@ -38,10 +42,14 @@ export function TransactionForm({
       date: localDate(),
       accountId: accounts.find((a) => a.active)?.id ?? 0,
       destinationAccountId: null,
+      destinationInvoiceId: null,
       categoryId: null,
       status: "posted",
       notes: "",
     },
+  );
+  const [destinationKind, setDestinationKind] = useState<"account" | "invoice">(
+    movement?.destinationInvoiceId != null ? "invoice" : "account",
   );
   const [amount, setAmount] = useState(
     movement ? moneyInput(movement.amount) : "",
@@ -85,14 +93,16 @@ export function TransactionForm({
         <select
           id="movement-kind"
           value={draft.kind}
-          onChange={(e) =>
+          onChange={(e) => {
+            setDestinationKind("account");
             setDraft({
               ...draft,
               kind: e.target.value as Movement["kind"],
               categoryId: null,
               destinationAccountId: null,
-            })
-          }
+              destinationInvoiceId: null,
+            });
+          }}
         >
           {Object.entries(movementTypes).map(([k, v]) => (
             <option key={k} value={k}>
@@ -141,27 +151,91 @@ export function TransactionForm({
         </select>
         {draft.kind === "transfer" ? (
           <>
-            <label htmlFor="movement-destination">Conta de destino</label>
+            <label htmlFor="movement-destination-type">Tipo de destino</label>
             <select
-              id="movement-destination"
-              required
-              value={draft.destinationAccountId ?? ""}
-              onChange={(e) =>
+              id="movement-destination-type"
+              value={destinationKind}
+              onChange={(e) => {
+                const next = e.target.value as "account" | "invoice";
+                setDestinationKind(next);
                 setDraft({
                   ...draft,
-                  destinationAccountId: Number(e.target.value) || null,
-                })
-              }
+                  destinationAccountId: null,
+                  destinationInvoiceId: null,
+                });
+              }}
             >
-              <option value="">Selecione</option>
-              {usable
-                .filter((a) => a.id !== draft.accountId)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
+              <option value="account">Conta</option>
+              <option value="invoice">Fatura do cartão</option>
             </select>
+            {destinationKind === "account" ? (
+              <>
+                <label htmlFor="movement-destination">Conta de destino</label>
+                <select
+                  id="movement-destination"
+                  required
+                  value={draft.destinationAccountId ?? ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      destinationAccountId: Number(e.target.value) || null,
+                      destinationInvoiceId: null,
+                    })
+                  }
+                >
+                  <option value="">Selecione</option>
+                  {usable
+                    .filter((a) => a.id !== draft.accountId)
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                </select>
+              </>
+            ) : (
+              <>
+                <label htmlFor="movement-destination-invoice">
+                  Fatura do cartão
+                </label>
+                <select
+                  id="movement-destination-invoice"
+                  required
+                  value={draft.destinationInvoiceId ?? ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      destinationInvoiceId: Number(e.target.value) || null,
+                      destinationAccountId: null,
+                    })
+                  }
+                >
+                  <option value="">Selecione</option>
+                  {invoices.map((invoice) => {
+                    const paid = BigInt(invoice.remaining) <= 0n;
+                    return (
+                      <option
+                        key={invoice.id}
+                        value={invoice.id}
+                        disabled={
+                          paid && invoice.id !== draft.destinationInvoiceId
+                        }
+                      >
+                        {invoice.cardName}
+                        {!invoice.cardActive ? " (arquivado)" : ""} · Fatura{" "}
+                        {invoice.month} · vence {invoice.dueDate} · restante{" "}
+                        {formatMoney(BigInt(invoice.remaining))}
+                      </option>
+                    );
+                  })}
+                </select>
+                {!invoices.length && (
+                  <p className="field-help">
+                    Nenhuma fatura de cartão cadastrada.
+                  </p>
+                )}
+              </>
+            )}
           </>
         ) : (
           <>

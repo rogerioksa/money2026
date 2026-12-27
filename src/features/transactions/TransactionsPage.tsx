@@ -20,7 +20,9 @@ import {
   matchesBinding,
   useShortcutBindings,
 } from "../../app/shortcuts";
+import type { InvoiceOption } from "../../domain/purchases";
 import { listAccounts, listCategories } from "../../services/catalog";
+import { listInvoiceOptions } from "../../services/purchases";
 import {
   saveTransaction,
   deleteTransaction,
@@ -42,6 +44,7 @@ export function TransactionsPage({
   const newKeys = bindings["new"] ?? "";
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [invoices, setInvoices] = useState<InvoiceOption[]>([]);
   const [referenceError, setReferenceError] = useState("");
   const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -117,11 +120,16 @@ export function TransactionsPage({
     let active = true;
     setReady(false);
     setReferenceError("");
-    Promise.all([listAccounts(), listCategories()]).then(
-      ([a, c]) => {
+    Promise.all([
+      listAccounts(),
+      listCategories(),
+      listInvoiceOptions().catch(() => [] as InvoiceOption[]),
+    ]).then(
+      ([a, c, i]) => {
         if (active) {
           setAccounts(a);
           setCategories(c);
+          setInvoices(i);
           setReady(true);
         }
       },
@@ -141,6 +149,19 @@ export function TransactionsPage({
   const currentPage = catalog.page;
   const accountName = (id: number) =>
     accounts.find((a) => a.id === id)?.name ?? "Conta";
+  const invoiceName = (id: number) => {
+    const invoice = invoices.find((item) => item.id === id);
+    return invoice
+      ? `${invoice.cardName} · Fatura ${invoice.month}`
+      : "Fatura do cartão";
+  };
+  async function refreshInvoices() {
+    try {
+      setInvoices(await listInvoiceOptions());
+    } catch {
+      // Mantém as opções atuais; o backend ainda valida o pagamento.
+    }
+  }
   async function save(input: Movement) {
     if (
       await catalog.mutate(
@@ -150,6 +171,7 @@ export function TransactionsPage({
     ) {
       setEditing(undefined);
       setMetadataRevision((n) => n + 1);
+      void refreshInvoices();
     }
   }
   return (
@@ -386,12 +408,20 @@ export function TransactionsPage({
                 </th>
                 <td>
                   {accountName(m.accountId)}
-                  {m.destinationAccountId !== null && (
-                    <> → {accountName(m.destinationAccountId)}</>
+                  {m.destinationInvoiceId != null ? (
+                    <> → {invoiceName(m.destinationInvoiceId)}</>
+                  ) : (
+                    m.destinationAccountId !== null && (
+                      <> → {accountName(m.destinationAccountId)}</>
+                    )
                   )}
                   <br />
                   {categories.find((c) => c.id === m.categoryId)?.name ??
-                    (m.kind === "transfer" ? "Entre contas" : "Sem categoria")}
+                    (m.kind === "transfer"
+                      ? m.destinationInvoiceId != null
+                        ? "Pagamento de fatura"
+                        : "Entre contas"
+                      : "Sem categoria")}
                 </td>
                 <td>
                   {m.details?.methodName && (
@@ -511,6 +541,7 @@ export function TransactionsPage({
             movement={editing}
             accounts={accounts}
             categories={categories}
+            invoices={invoices}
             busy={catalog.busy}
             onSave={save}
           />
@@ -540,8 +571,10 @@ export function TransactionsPage({
                   () => deleteTransaction(deleting.id!),
                   "Transação excluída. Saldos atualizados.",
                 )
-              )
+              ) {
                 setDeleting(null);
+                void refreshInvoices();
+              }
             }}
           >
             Confirmar exclusão

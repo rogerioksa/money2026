@@ -25,6 +25,7 @@ fn row(amount: i64) -> ImportRow {
             date: "2026-09-11".into(),
             account_id: 1,
             destination_account_id: None,
+            destination_invoice_id: None,
             category_id: None,
             status: "posted".into(),
             notes: None,

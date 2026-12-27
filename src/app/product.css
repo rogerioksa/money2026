@@ -1630,3 +1630,130 @@ td:has(> .budget-utilization) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Entrada e configuração da senha local. */
+.storage-gate {
+  width: 100%;
+  min-height: 100vh;
+  margin: 0;
+  padding: clamp(20px, 6vh, 56px) clamp(16px, 5vw, 32px);
+  display: grid;
+  place-items: center;
+}
+#root:has(> .window-titlebar) .storage-gate {
+  min-height: calc(100vh - var(--window-titlebar-height));
+}
+.storage-gate-card {
+  width: min(432px, 100%);
+  padding: clamp(26px, 4vw, 38px);
+  display: grid;
+  align-content: start;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  box-shadow:
+    var(--shadow-surface),
+    0 24px 64px rgb(15 30 22 / 7%);
+}
+.storage-gate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: clamp(22px, 4vh, 30px);
+}
+.storage-gate-head .brand {
+  font-size: 21px;
+  letter-spacing: -0.7px;
+  gap: 10px;
+}
+.storage-gate-head .brand-symbol {
+  width: 30px;
+  height: 30px;
+}
+.storage-gate-badge {
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--positive-soft);
+  color: var(--positive);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.storage-gate h1 {
+  margin: 0 0 12px;
+  font-size: clamp(26px, 4vw, 32px);
+  font-weight: 680;
+  letter-spacing: -1.1px;
+  line-height: 1.15;
+  color: var(--text);
+}
+.storage-gate-intro {
+  margin: 0 0 26px;
+  max-width: 46ch;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.storage-gate .form-error {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--negative);
+  border-radius: 10px;
+  background: var(--negative-soft);
+  color: var(--negative);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.storage-gate .storage-gate-actions {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.storage-gate .storage-gate-actions label {
+  margin-top: 10px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+.storage-gate .storage-gate-actions label:first-child {
+  margin-top: 0;
+}
+.storage-gate .storage-gate-actions input {
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 14px;
+  font-size: 15px;
+  border-radius: 12px;
+}
+.storage-gate .storage-gate-actions input::placeholder {
+  color: var(--text-muted);
+}
+.storage-gate .storage-gate-actions .action {
+  margin-top: 14px;
+  width: 100%;
+  min-height: 46px;
+  justify-self: stretch;
+  font-size: 14px;
+  font-weight: 650;
+  border-radius: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .storage-gate-card {
+    animation: storage-gate-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes storage-gate-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}

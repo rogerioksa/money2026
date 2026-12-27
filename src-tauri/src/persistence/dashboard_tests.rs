@@ -125,6 +125,7 @@ fn add(db: &mut Database, kind: &str, amount: i64, date: &str, status: &str) -> 
         date: date.into(),
         account_id: 1,
         destination_account_id: if kind == "transfer" { Some(2) } else { None },
+        destination_invoice_id: None,
         category_id: None,
         status: status.into(),
         notes: None,
